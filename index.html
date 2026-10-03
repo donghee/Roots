@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plant Tree — Layout Lab</title>
+<style>
+  :root {
+    --bg: #fbfaf6; --ink: #1d1d1b; --muted: #77746b; --line: #1d1d1b;
+    --box: #ffffff; --seed: #d6402b; --target: #2a6fdb; --moved: #f08a00; --new: #2f9e5b;
+    --panel: #f1efe8; --panel-line: #d9d5c8;
+    --font: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #171715; --ink: #ecebe5; --muted: #98958a; --line: #ecebe5; --box: #22221f;
+            --panel: #1f1f1c; --panel-line: #34332e; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 13px/1.4 var(--font); display: flex; }
+  #panel { width: 300px; flex: none; height: 100%; overflow-y: auto; padding: 14px 14px 24px;
+           background: var(--panel); border-right: 1px solid var(--panel-line); }
+  #panel h1 { font-size: 15px; margin: 0 0 2px; }
+  #panel p.sub { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+  #panel h2 { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 16px 0 6px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { font: inherit; padding: 5px 9px; border: 1px solid var(--panel-line); border-radius: 6px; background: var(--bg);
+           color: var(--ink); cursor: pointer; }
+  button:hover { border-color: var(--target); }
+  button.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  button.danger { color: #c0392b; border-color: #c0392b55; }
+  #target-info { padding: 6px 8px; border: 1px dashed var(--panel-line); border-radius: 6px; margin-bottom: 6px; word-break: break-all; }
+  .seg { display: inline-flex; border: 1px solid var(--panel-line); border-radius: 6px; overflow: hidden; }
+  .seg label { padding: 4px 9px; cursor: pointer; background: var(--bg); position: relative; }
+  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .seg label:focus-within { outline: 2px solid var(--target); outline-offset: -2px; }
+  .seg input:checked + span { font-weight: 700; text-decoration: underline; }
+  #stats { font: 12px/1.55 ui-monospace, Menlo, Consolas, monospace; background: var(--bg); border: 1px solid var(--panel-line);
+           border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; }
+  #stats .ok { color: var(--new); font-weight: 700; } #stats .bad { color: #c0392b; font-weight: 700; }
+  #viewport { flex: 1; height: 100%; overflow: auto; display: flex; background:
+      radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 0) 0 0 / 40px 40px, var(--bg); }
+  #tree { flex: none; margin: auto auto 0 auto; display: block; }
+  .branch { fill: none; stroke: var(--line); stroke-width: 1.6; stroke-linecap: round; }
+  .node { cursor: pointer; }
+  .node rect { fill: var(--box); stroke: var(--line); stroke-width: 1.5; }
+  .node.seed rect { stroke: var(--seed); stroke-width: 2.2; }
+  .node:hover rect { stroke: var(--target); }
+  .node.target rect { stroke: var(--target); stroke-width: 2.6; }
+  .node.moved rect { fill: color-mix(in srgb, var(--moved) 22%, var(--box)); stroke: var(--moved); }
+  .node.fresh rect { fill: color-mix(in srgb, var(--new) 20%, var(--box)); stroke: var(--new); }
+  .node text { fill: var(--ink); font-size: 13px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+  .node text.name { font-size: 10px; fill: var(--muted); }
+  .node.seed text.t { fill: var(--seed); font-weight: 700; }
+  #ground { stroke: var(--line); stroke-width: 1; opacity: .35; }
+  dialog { border: 1px solid var(--panel-line); border-radius: 10px; padding: 16px 18px; width: min(420px, 92vw);
+           background: var(--bg); color: var(--ink); box-shadow: 0 10px 40px #0004; }
+  dialog::backdrop { background: #0006; }
+  dialog h3 { margin: 0 0 4px; font-size: 14px; }
+  dialog .ctx { color: var(--muted); font-size: 12px; margin-bottom: 10px; max-height: 3.2em; overflow: hidden; }
+  dialog textarea, dialog input[type=text] { width: 100%; font: inherit; padding: 7px 8px; border-radius: 6px;
+           border: 1px solid var(--panel-line); background: var(--box); color: var(--ink); margin: 3px 0 10px; }
+  dialog textarea { min-height: 74px; resize: vertical; }
+  dialog label.f { font-size: 12px; color: var(--muted); }
+  .actions { display: flex; gap: 8px; align-items: center; }
+  .actions .spacer { flex: 1; }
+  @media (max-width: 760px) {
+    body { flex-direction: column; } #panel { width: 100%; height: auto; max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--panel-line); }
+    #viewport { height: auto; flex: 1; min-height: 0; }
+  }
+</style>
+</head>
+<body>
+<aside id="panel">
+  <h1>🌱 Plant Tree — Layout Lab</h1>
+  <p class="sub">노드를 클릭하면 편집창이 열립니다. 아래 버튼으로 테스트 상황을 반복할 수 있어요.</p>
+
+  <div id="target-info"></div>
+  <div class="row">
+    <span class="seg" title="자동 추가 시 문장 길이">
+      <label><input type="radio" name="len" value="short"><span>짧게</span></label>
+      <label><input type="radio" name="len" value="mix" checked><span>섞기</span></label>
+      <label><input type="radio" name="len" value="long"><span>길게</span></label>
+    </span>
+  </div>
+
+  <h2>선택 노드에 자식 추가</h2>
+  <div class="row">
+    <button data-act="add" data-n="1">+1</button>
+    <button data-act="add" data-n="2">+2</button>
+    <button data-act="add" data-n="3">+3</button>
+    <button data-act="add" data-n="4">+4</button>
+  </div>
+
+  <h2>시나리오</h2>
+  <div class="row">
+    <button data-act="seed-child">SEED에 자식 1개</button>
+    <button data-act="mid">중간 노드에 추가</button>
+    <button data-act="tight">빽빽한 곳에 추가</button>
+    <button data-act="demo">공간 부족 데모</button>
+    <button data-act="undo-add" class="danger">방금 추가한 노드 삭제</button>
+    <button data-act="delete-target" class="danger">선택 노드 삭제</button>
+  </div>
+
+  <h2>대량 생성 (스크롤 확인)</h2>
+  <div class="row">
+    <button data-act="random" data-n="10">랜덤 +10</button>
+    <button data-act="random" data-n="40">랜덤 +40</button>
+    <button data-act="random" data-n="100">랜덤 +100</button>
+    <button data-act="reset" class="danger">초기화</button>
+  </div>
+
+  <h2>마지막 동작 결과</h2>
+  <div id="stats"></div>
+  <div class="row" style="margin-top:8px">
+    <label><input type="checkbox" id="hl" checked> 이동한 노드 강조(주황) / 새 노드(초록)</label>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button data-act="export">JSON 복사</button>
+    <button data-act="import">JSON 불러오기</button>
+    <button data-act="center">SEED로 이동</button>
+  </div>
+</aside>
+
+<main id="viewport"><svg id="tree" xmlns="http://www.w3.org/2000/svg"></svg></main>
+
+<dialog id="editor">
+  <form method="dialog" id="editor-form">
+    <h3 id="ed-title">문장</h3>
+    <div class="ctx" id="ed-ctx"></div>
+    <div class="row" style="margin-bottom:8px">
+      <span class="seg">
+        <label><input type="radio" name="mode" value="add" checked><span>자식 추가</span></label>
+        <label><input type="radio" name="mode" value="edit"><span>이 노드 수정</span></label>
+      </span>
+    </div>
+    <label class="f" for="ed-text">문장</label>
+    <textarea id="ed-text" placeholder="문장을 입력하세요"></textarea>
+    <label class="f" for="ed-name">이름</label>
+    <input type="text" id="ed-name" placeholder="이름 (선택)">
+    <div class="actions">
+      <button type="button" id="ed-delete" class="danger">삭제</button>
+      <span class="spacer"></span>
+      <button type="button" id="ed-cancel">취소</button>
+      <button type="button" id="ed-save" class="primary">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="src/config.js"></script>
+<script src="src/layout.js"></script>
+<script src="src/app.js"></script>
+</body>
+</html>
