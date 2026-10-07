@@ -64,10 +64,12 @@
     for (const n of tree.order) {
       if (!n.parentId) continue;
       const [p0, p1, p2, p3] = tree.branchBezier(n);
-      out += `<path class="branch" d="M${X(p0[0])},${Y(p0[1])} C${X(p1[0])},${Y(p1[1])} ${X(p2[0])},${Y(p2[1])} ${X(p3[0])},${Y(p3[1])}"/>`;
+      if (n.deleted && !CFG.SHOW_DELETED_BRANCH) continue;
+      out += `<path class="branch${n.deleted ? ' deleted' : ''}" d="M${X(p0[0])},${Y(p0[1])} C${X(p1[0])},${Y(p1[1])} ${X(p2[0])},${Y(p2[1])} ${X(p3[0])},${Y(p3[1])}"/>`;
     }
     const hl = $('#hl').checked;
     for (const n of tree.order) {
+      if (n.deleted) continue;   // soft-deleted: text 는 렌더하지 않고(클릭/편집 불가), branch 는 위에서 SHOW_DELETED_BRANCH 로 따로 제어
       const cls = ['node', n.parentId ? '' : 'seed', n.id === targetId ? 'target' : '',
         hl && movedIds.has(n.id) ? 'moved' : '', hl && freshIds.has(n.id) ? 'fresh' : ''].filter(Boolean).join(' ');
       // 박스(border/fill)는 그리지 않는다. 투명한 hit area 만 실측 박스 크기로 둔다. 이름(name)은 표시하지 않는다.
@@ -165,15 +167,15 @@
   }
 
   function pickMiddleNode() {
-    const inner = tree.order.filter((n) => n.parentId && n.children.length);
-    return inner.length ? pick(inner) : pick(tree.order.filter((n) => n.parentId)) || tree.order[0];
+    const inner = tree.solid.filter((n) => n.parentId && n.children.length);
+    return inner.length ? pick(inner) : pick(tree.solid.filter((n) => n.parentId)) || tree.solid[0];
   }
   function pickTightNode() {
     const slot = CFG.NODE_WIDTH + CFG.BOX_CLEARANCE; // 근접도 판정용 대략 값
     let best = [], score = -1;
-    for (const n of tree.order) {
+    for (const n of tree.solid) {
       let c = 0;
-      for (const o of tree.order) if (o !== n && Math.abs(o.x - n.x) < 2.2 * slot && o.y >= n.y - 20 && o.y < n.top + 200) c++;
+      for (const o of tree.solid) if (o !== n && Math.abs(o.x - n.x) < 2.2 * slot && o.y >= n.y - 20 && o.y < n.top + 200) c++;
       if (c > score) { score = c; best = [n]; } else if (c === score) best.push(n);
     }
     return pick(best);
@@ -223,7 +225,11 @@
     if (!text) { $('#ed-text').focus(); return; }
     const mode = dlg.querySelector('input[name=mode]:checked').value;
     dlg.close();
-    if (mode === 'edit') { const r = tree.editNode(editing, { text, name }); commit(r, []); }
+    if (mode === 'edit') {
+      const r = tree.editNode(editing, { text, name });
+      if (r.editConflict) { alert('수정된 문장이 현재 공간에 들어가지 않아 저장할 수 없습니다. 기존 문장과 배치는 그대로입니다. (edit-conflict: ' + r.reason + ')'); return; }
+      commit(r, []);
+    }
     else {
       const r = tree.addChild(editing, { text, name });
       if (r.unresolved) { alert('이 위치에는 문장을 추가할 공간을 만들지 못했습니다. 배치는 바뀌지 않았습니다. (unresolved)'); lastReport = Object.assign({}, r, { unresolvedCount: 1 }); renderPanel(+svg.getAttribute('width'), +svg.getAttribute('height')); return; }
@@ -233,7 +239,7 @@
   $('#ed-delete').onclick = () => {
     const n = tree.nodes.get(editing); if (!n) return;
     const count = (function c(x) { return 1 + x.children.reduce((s, id) => s + c(tree.nodes.get(id)), 0); })(n);
-    if (count > 1 && !confirm(`이 노드와 하위 ${count - 1}개 노드가 함께 삭제됩니다. 계속할까요?`)) return;
+    if (tree.solver !== 'repair' && count > 1 && !confirm(`이 노드와 하위 ${count - 1}개 노드가 함께 삭제됩니다. 계속할까요?`)) return;
     dlg.close();
     deleteNode(editing);
   };
@@ -241,10 +247,10 @@
     const n = tree.nodes.get(id); if (!n) return;
     const parentId = n.parentId;
     const res = tree.deleteNode(id);
-    if (!res) { alert('마지막 SEED 는 삭제할 수 없습니다.'); return; }
+    if (!res || res.ok === false) { alert(res && res.reason === 'has-children' ? '하위 문장이 있는 노드는 삭제할 수 없습니다.' : res && res.reason === 'seed' ? 'SEED 는 삭제할 수 없습니다.' : '삭제할 수 없습니다.'); return; }
     lastAdded = lastAdded.filter((x) => !res.removed.includes(x));
     targetId = parentId && tree.nodes.has(parentId) ? parentId : tree.roots[0];
-    commit({ strategy: `삭제 (${res.removed.length}개, 주변 노드는 이동 없음)`, moved: 0, movedIds: [], maxDisp: 0, totalDisp: 0, growth: 0 }, []);
+    commit({ strategy: `삭제 (${res.removed.length}개${res.softDeleted ? ', soft delete' : ''}, 주변 노드는 이동 없음)`, moved: 0, movedIds: [], maxDisp: 0, totalDisp: 0, growth: 0 }, []);
   }
 
   svg.addEventListener('click', (e) => {
@@ -277,8 +283,8 @@
         const agg = { strategy: '랜덤', moved: 0, maxDisp: 0, totalDisp: 0, growth: 0, movedIds: [], batch: n };
         const strategies = {};
         for (let i = 0; i < n; i++) {
-          const ids = tree.order.map((x) => x.id);
-          const inner = tree.order.filter((x) => x.children.length).map((x) => x.id);
+          const ids = tree.solid.map((x) => x.id);
+          const inner = tree.solid.filter((x) => x.children.length).map((x) => x.id);
           const pid = inner.length && Math.random() < 0.6 ? pick(inner) : pick(ids);
           const r = tree.addChild(pid, { text: sample(), name: '' });
           if (r.unresolved) { agg.unresolvedCount = (agg.unresolvedCount || 0) + 1; continue; }   // atomic: 변경 없음

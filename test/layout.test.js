@@ -173,7 +173,7 @@ test('전역 재배치(최후의 수단)는 항상 겹침 0, 부모 위 중앙 �
   for (const n of t.order) if (n.children.length === 1) assert.strictEqual(t.nodes.get(n.children[0]).dx, 0, '자식 1개는 부모 바로 위');
 });
 
-test('삭제: 다른 노드는 움직이지 않고(압축 없음), 서브트리가 같이 삭제됨', () => {
+legacyTest('삭제(legacy): 다른 노드는 움직이지 않고(압축 없음), 서브트리가 같이 삭제됨', () => {
   const t = new PlantTree();
   const r = rootId(t);
   for (let i = 0; i < 4; i++) add(t, r);
@@ -215,7 +215,8 @@ test('SEED 여러 개(구조 확장성): 새 SEED 는 오른쪽에 겹치지 않
   const s2 = t.addSeed({ text: 'SEED 2' });
   assert.strictEqual(t.roots.length, 2);
   for (let i = 0; i < 4; i++) { add(t, s2.id); add(t, rootId(t)); assertValid(t, 'multi seed'); }
-  assert.ok(t.deleteNode(s2.id), '두 번째 SEED 삭제 가능');
+  if (LEGACY) assert.ok(t.deleteNode(s2.id), '두 번째 SEED 삭제 가능(legacy)');
+  else assert.strictEqual(t.deleteNode(s2.id).ok, false, 'repair 모드: SEED 삭제 금지');
   assertValid(t);
 });
 
@@ -237,7 +238,7 @@ test('랜덤 스트레스: 노드 150개 추가 + 간헐적 삭제/편집, 매 �
   const t = new PlantTree();
   let pushes = 0, fallbacks = 0, unresolved = 0, movedSum = 0, maxMoved = 0, worstMs = 0;
   for (let i = 0; i < 150; i++) {
-    const ids = [...t.nodes.keys()];
+    const ids = [...t.nodes.keys()].filter((id) => !t.nodes.get(id).deleted);
     const op = rnd();
     if (op < 0.08 && ids.length > 8) {
       const victim = pick(ids.filter((id) => t.nodes.get(id).parentId));

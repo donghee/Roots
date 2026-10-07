@@ -83,6 +83,8 @@
     CANVAS_MARGIN: 80,
 
     // ── UI ───────────────────────────────────────────────────
+    SHOW_DELETED_TEXT: false,   // soft-deleted 문장 text 표시 (false = 숨김). collision 정책과 무관한 렌더 전용
+    SHOW_DELETED_BRANCH: true,  // soft-deleted 노드의 branch 표시 (나중에 false 로 바꿔 흔적을 숨길 수 있다). collision 정책과 무관
     SHOW_DELETE_BUTTON: true, // 최종 결과에서는 false (추후 관리자 모드에서만 노출)
     STORAGE_KEY: 'plant-tree-v1',
   });

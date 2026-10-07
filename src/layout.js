@@ -79,6 +79,7 @@
       this.nodes = new Map();
       this.roots = [];
       this.order = [];
+      this.solid = [];
       this._nextId = 1;
       this._nextSeq = 1;
       if (opts.seed !== false) this.addSeed();
@@ -88,7 +89,7 @@
     _newNode(parentId, data) {
       const node = {
         id: 'n' + this._nextId++, parentId, children: [],
-        text: data.text || '', name: data.name || '',
+        text: data.text || '', name: data.name || '', deleted: data.deleted === true,
         dx: 0, level: 1, seq: this._nextSeq++,
         lines: [], w: 0, h: 0,
         x: 0, y: 0, top: 0, samples: null, bbox: null,
@@ -144,6 +145,7 @@
       };
       for (const rid of this.roots) walk(this.nodes.get(rid), null);
       for (const n of order) this._sampleBranch(n);
+      this.solid = order.filter((n) => !n.deleted);   // collision obstacle 집합: soft-deleted node 의 box/branch 는 제외 (order 는 렌더용 전체)
     }
 
     /** 부모 top 중앙(공유 branch origin) → 자식 bottom 중앙. 모든 형제가 같은 origin 에서 갈라진다. */
@@ -215,7 +217,7 @@
      *  - branch: 어떤 가지가 부모/자식이 아닌 다른 박스를 관통 (부모-자식 관계가 읽히지 않음)
      */
     findConflicts() {
-      const out = [], C = this.cfg.BOX_CLEARANCE, o = this.order;
+      const out = [], C = this.cfg.BOX_CLEARANCE, o = this.solid;
       for (let i = 0; i < o.length; i++) {
         for (let j = i + 1; j < o.length; j++) {
           const a = o[i], b = o[j];
@@ -274,7 +276,7 @@
     }
 
     /** soft 규칙 위반 목록(납작한 가지). 밀어내기로 생길 수 있으며 hard 충돌은 아니다. */
-    findFlat() { return this.order.filter((n) => this._isFlat(n)); }
+    findFlat() { return this.solid.filter((n) => this._isFlat(n)); }
 
     /**
      * 납작해진 가지의 세로 레벨을 충돌이 안 생기는 범위에서 한 칸씩 올려 완화한다.
@@ -300,11 +302,11 @@
       const parent = this.nodes.get(n.parentId);
       if (this._isFlat(n)) return true;
       this._placeGeom(n, parent);
-      for (const b of this.order) {
+      for (const b of this.solid) {
         if (b !== n && this._boxesOverlap(n, b)) return true;
       }
       this._sampleBranch(n);
-      for (const b of this.order) {
+      for (const b of this.solid) {
         if (b === n) continue;
         if (b.id !== n.parentId && this._branchHits(n, b)) return true;
         if (b.samples && b.parentId !== n.id && this._branchHits(b, n)) return true;
@@ -803,6 +805,7 @@
     addChild(parentId, data) {
       const parent = this.nodes.get(parentId);
       if (!parent) throw new Error('unknown parent ' + parentId);
+      if (parent.deleted) return { nodeId: null, node: null, unresolved: true, reason: 'deleted-parent', strategy: 'unresolved', moved: 0, movedIds: [], maxDisp: 0, totalDisp: 0, growth: 0, conflicts: 0 };
       this.recompute();
       if (this.solver === 'repair') return this._addChildRepair(parent, data);
       const ctx = { base: this._snapshot(), baseB: this.bounds() };
@@ -818,6 +821,7 @@
     editNode(id, data) {
       const n = this.nodes.get(id);
       if (!n) throw new Error('unknown node ' + id);
+      if (this.solver === 'repair') return this._editFrozen(n, data);
       this.recompute();
       const ctx = { base: this._snapshot(), baseB: this.bounds() };
       if (data.text !== undefined) n.text = data.text;
@@ -845,10 +849,51 @@
       return Object.assign(this._report(ctx, null, strategy, 0), { node: n });
     }
 
+    activeChildren(n) { return n.children.map((cid) => this.nodes.get(cid)).filter((c) => !c.deleted); }
+
+    /**
+     * 관리자 수정 (repair 모드): geometry frozen. 노드 위치(dx/level)는 그대로 두고 text 만 바꾼다.
+     * 새 box 가 현재 위치에서 hard constraint 를 어기거나, child record(deleted 포함)가 있는데 h 가 바뀌면(자식/흔적 y 가 움직임) 전체를 rollback 하고
+     * { unresolved: true, editConflict: true, reason } 을 돌려준다. solver / push / globalRelayout 은 실행하지 않는다.
+     */
+    _editFrozen(n, data) {
+      const FIELDS = ['text', 'name', 'lines', 'w', 'h', 'fontWeight', 'top'];
+      const fail = (reason) => Object.assign(this._frozenResult(n, true), { reason });
+      if (n.deleted) return fail('deleted');
+      this.recompute();
+      const saved = {}; for (const k of FIELDS) saved[k] = n[k];
+      const rollback = (reason) => { for (const k of FIELDS) n[k] = saved[k]; this.recompute(); return fail(reason); };
+      if (data.text !== undefined) n.text = data.text;
+      if (data.name !== undefined) n.name = data.name;
+      this._layoutText(n);
+      // h 가 바뀌면 자식(삭제된 자식의 branch 흔적 포함)의 y 가 움직이므로, child record 가 하나라도 있으면(active/deleted 무관) 거절
+      if (n.children.length && n.h !== saved.h) return rollback('height-changed');
+      this.recompute();
+      for (const b of this.solid) {
+        if (b === n) continue;
+        if (this._boxesOverlap(n, b) || (b.samples && b.parentId !== n.id && this._branchHits(b, n))) return rollback('collision');
+      }
+      return this._frozenResult(n, false);
+    }
+
+    _frozenResult(n, conflict) {
+      return { nodeId: n.id, node: n, unresolved: conflict, editConflict: conflict, strategy: conflict ? 'edit-conflict' : 'edit:frozen', stage: null,
+        moved: 0, movedIds: [], maxDisp: 0, totalDisp: 0, growth: 0, conflicts: this.findConflicts().length };
+    }
+
     /** 서브트리 삭제. 남은 노드는 움직이지 않는다 (압축 없음). SEED 가 하나뿐이면 삭제 불가. */
     deleteNode(id) {
       const n = this.nodes.get(id);
       if (!n) return null;
+      if (this.solver === 'repair') {
+        // 관리자 삭제: soft delete. SEED / active child 가 있는 node / 이미 삭제된 node 는 거절. 좌표는 건드리지 않는다(solver 없음).
+        if (n.deleted) return { ok: false, reason: 'already-deleted', removed: [] };
+        if (n.parentId === null) return { ok: false, reason: 'seed', removed: [] };
+        if (this.activeChildren(n).length) return { ok: false, reason: 'has-children', removed: [] };
+        n.deleted = true;
+        this.recompute();
+        return { ok: true, removed: [id], softDeleted: true, conflicts: this.findConflicts().length };
+      }
       if (n.parentId === null && this.roots.length <= 1) return null;
       const removed = [];
       const collect = (x) => { removed.push(x.id); for (const cid of x.children) collect(this.nodes.get(cid)); };
@@ -865,7 +910,7 @@
       this.recompute();
       return {
         version: 1, nextId: this._nextId, nextSeq: this._nextSeq, roots: this.roots.slice(),
-        nodes: this.order.map((n) => ({ id: n.id, parentId: n.parentId, text: n.text, name: n.name, dx: n.dx, level: n.level, seq: n.seq })),
+        nodes: this.order.map((n) => ({ id: n.id, parentId: n.parentId, text: n.text, name: n.name, dx: n.dx, level: n.level, seq: n.seq, deleted: n.deleted })),
       };
     }
 
@@ -874,7 +919,7 @@
       t._nextId = json.nextId; t._nextSeq = json.nextSeq;
       for (const d of json.nodes) {
         const n = t._newNode(d.parentId, d);
-        t.nodes.delete(n.id); n.id = d.id; n.dx = d.dx; n.level = d.level; n.seq = d.seq;
+        t.nodes.delete(n.id); n.id = d.id; n.dx = d.dx; n.level = d.level; n.seq = d.seq; n.deleted = d.deleted === true;
         t.nodes.set(n.id, n);
         if (d.parentId) t.nodes.get(d.parentId).children.push(n.id);
       }

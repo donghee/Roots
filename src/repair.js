@@ -87,9 +87,10 @@
 
     // ── 충돌(증분) ───────────────────────────────────────────
     conflictsFor(dirty) {
-      const t = this.t, C = this.cfg.BOX_CLEARANCE, out = [], order = t.order;
+      const t = this.t, C = this.cfg.BOX_CLEARANCE, out = [], order = t.solid;     // 삭제된 node(box/branch)는 obstacle 이 아니다
       for (const id of dirty) {
         const d = t.nodes.get(id);
+        if (d.deleted) continue;
         for (const o of order) {
           if (o === d) continue;
           if (!(dirty.has(o.id) && o.seq < d.seq)) {                  // dirty-dirty 쌍은 한 번만
@@ -127,7 +128,7 @@
     }
 
     inSub(rootId, id) { let s = this.subSet.get(rootId); if (!s) { s = new Set(this.sub.get(rootId)); this.subSet.set(rootId, s); } return s.has(id); }
-    unitOk(id) { return !this.rootIds.has(id) && (this.stage.all || this.allowed.has(id)); }
+    unitOk(id) { return !this.rootIds.has(id) && !this.t.nodes.get(id).deleted && (this.stage.all || this.allowed.has(id)); }
 
     // ── 후보 생성 ────────────────────────────────────────────
     levelDeltas(u, o) {
@@ -146,7 +147,7 @@
 
     runs(u, sd, amount, o, push) {
       if (!has(this.stage.kinds, 'run') || !u.parentId) return;
-      const t = this.t, kids = t.nodes.get(u.parentId).children.map((id) => t.nodes.get(id)).sort((a, b) => a.dx - b.dx || a.seq - b.seq);
+      const t = this.t, kids = t.nodes.get(u.parentId).children.map((id) => t.nodes.get(id)).filter((m) => !m.deleted).sort((a, b) => a.dx - b.dx || a.seq - b.seq);
       const i = kids.indexOf(u);
       const outward = sd > 0 ? kids.slice(i) : kids.slice(0, i + 1).reverse();
       const L = outward.length;
@@ -247,9 +248,9 @@
     placementConflict(dx, lv) {
       const t = this.t, n = this.node, p = this.parent;
       n.dx = dx; n.level = lv; t._placeGeom(n, p);
-      for (const b of t.order) if (b !== n && t._boxesOverlap(n, b)) return true;
+      for (const b of t.solid) if (b !== n && t._boxesOverlap(n, b)) return true;
       t._sampleBranch(n);
-      for (const b of t.order) {
+      for (const b of t.solid) {
         if (b === n) continue;
         if (b.id !== n.parentId && t._branchHits(n, b)) return true;
         if (b.samples && b.parentId !== n.id && t._branchHits(b, n)) return true;
@@ -263,7 +264,7 @@
       this.apply(new Map());
       const xs = new Set([0]);
       for (let x = -this.reach; x <= this.reach; x += c.X_GRID) xs.add(x);
-      for (const b of t.order) {                                     // 이웃 박스에 정확히 닿는 위치(critical)
+      for (const b of t.solid) {                                     // 이웃 박스에 정확히 닿는 위치(critical)
         if (b === n || b.id === p.id) continue;
         const w = (b.w + n.w) / 2 + t._boxGap(n, b);
         for (const sg of [-1, 1]) { const dx = b.x + sg * w - p.x; if (Math.abs(dx) <= this.reach) xs.add(Math.round(dx * 100) / 100); }
@@ -366,7 +367,7 @@
       const exclude = new Set();                                    // 직접 충돌한 unit, 그 서브트리, 조상은 제외 (그건 일반 repair 의 몫)
       for (const id of P) { for (const x of this.sub.get(id)) exclude.add(x); let a = t.nodes.get(id); while (a.parentId) { a = t.nodes.get(a.parentId); exclude.add(a.id); } }
       const slot = this.cfg.NODE_WIDTH + this.cfg.BOX_CLEARANCE;
-      const units = t.order.filter((q) => !exclude.has(q.id) && !this.rootIds.has(q.id) && Math.abs(q.x - cx) <= 1.6 * slot && Math.abs(q.y - cy) <= 160)
+      const units = t.solid.filter((q) => !exclude.has(q.id) && !this.rootIds.has(q.id) && Math.abs(q.x - cx) <= 1.6 * slot && Math.abs(q.y - cy) <= 160)
         .sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy) || a.seq - b.seq).slice(0, pc.units);
       const cands = [];
       for (const q of units) {

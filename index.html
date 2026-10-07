@@ -42,6 +42,7 @@
       radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 0) 0 0 / 40px 40px, var(--bg); }
   #tree { flex: none; margin: auto auto 0 auto; display: block; }
   .branch { fill: none; stroke: var(--line); stroke-width: 1.6; stroke-linecap: round; }
+  .branch.deleted { /* soft-deleted 흔적: 기본은 일반 가지와 같게 표시 (SHOW_DELETED_BRANCH). 흐리게 하려면 여기서 */ }
   .node { cursor: pointer; }
   /* 노드 박스는 화면에 그리지 않는다: 투명 hit area 만 있고, 상태(선택/이동/신규)는 글자 색으로만 표시 */
   .node rect.hit { fill: transparent; stroke: none; }
