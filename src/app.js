@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   const CFG = window.PlantTreeConfig;
-  const { PlantTree } = window.PlantTreeLayout, Viewport = window.PlantTreeViewport;
+  const { PlantTree } = window.PlantTreeLayout, Viewport = window.PlantTreeViewport, Seeds = window.PlantTreeSeeds, SeedDrawer = window.PlantTreeSeedDrawer;
   const $ = (s) => document.querySelector(s);
   const svg = $('#tree'), viewport = $('#viewport'), dlg = $('#editor');
 
@@ -25,6 +25,7 @@
   svg.style.fontFamily = NODE_FONT_FAMILY;   // 문장 node 글꼴 (UI/로고는 --font)
   svg.style.fontSize = CFG.FONT_SIZE + 'px';
 
+  document.documentElement.style.setProperty('--drawer-w', CFG.SEED_DRAWER_WIDTH + 'px');
   svg.style.setProperty('--branch-w', CFG.BRANCH_STROKE_WIDTH);
   svg.style.setProperty('--ground-w', CFG.GROUND_STROKE_WIDTH);
 
@@ -40,7 +41,7 @@
     }
     return w;
   };
-  const newTree = () => new PlantTree({ measure, nodeMode: NODE_MODE, solver: SOLVER });
+  const newTree = () => new PlantTree({ measure, nodeMode: NODE_MODE, solver: SOLVER, seeds: Seeds.SEEDS });   // SEED 4개 (id/name 은 src/seeds.js)
 
   // ── 상태 ──────────────────────────────────────────────────────
   let tree = load() || newTree();
@@ -76,7 +77,7 @@
     const hitW = Math.max(S, seedHasText() ? n.w : 0), hitH = Y(g.bottom) - Y(g.iconTop) + 0;
     s += `<rect class="hit" x="${-hitW / 2}" y="${Y(g.iconTop) - bottomY}" width="${hitW}" height="${hitH}"/>`;
     if (seedHasIcon()) s += seedIcon(S);
-    if (seedHasText()) s += `<text class="t" font-weight="${n.fontWeight}" x="0" y="${CFG.SEED_LABEL_GAP + CFG.LINE_HEIGHT / 2}">${esc(n.lines.join(' '))}</text>`;
+    if (seedHasText()) s += `<text class="t seed-name" font-weight="${n.fontWeight}" x="0" y="${CFG.SEED_LABEL_GAP + CFG.LINE_HEIGHT / 2}">${esc(n.lines.join(' '))}</text>`;
     return s + '</g>';
   }
   /**
@@ -139,7 +140,7 @@
     const geo = seedGeom(tree.nodes.get(tree.roots[0]));
     const below = Math.max(0, -geo.bottom) + 8;      // data y=0 아래(가로선/SEED 아이콘 영역)에 필요한 여백
     // camera: bounds 중심 recenter 없음. ox/width/height 는 필요할 때만 늘어난다 (src/viewport.js). 가로선 폭 = max(콘텐츠 폭, 화면 폭)
-    const fr = Viewport.computeFrame(frameState, b, { viewW: viewport.clientWidth, M, below, seedX: tree.nodes.get(tree.roots[0]).x, scrollLeft: viewport.scrollLeft });
+    const fr = Viewport.computeFrame(frameState, b, { viewW: viewport.clientWidth, M, below, seedX: meanRootX(), scrollLeft: viewport.scrollLeft });   // seedX 는 첫 framing(최초/초기화/불러오기)에서만 쓰인다: 모든 SEED 의 평균 x
     frameState = fr.state;
     const { ox, width, height } = fr;
     const X = (x) => x + ox, Y = (y) => height - M - below - y;    // data x → screen x, data y(up) → screen y(down)
@@ -221,6 +222,12 @@
       lines.push(`이동 노드   ${r.moved}개`);
       lines.push(`최대/총 이동 ${r.maxDisp}px / ${r.totalDisp}px`);
       lines.push(`캔버스 확장 ${r.growth}px`);
+      const fl = (Array.isArray(r.forest) ? r.forest : (r.forest ? [r.forest] : [])).filter((f) => f.success);   // ForestSolver: unresolved 였던 insertion 에서만 실행된다
+      if (fl.length) {
+        const mx = Math.max(...fl.map((f) => f.maxShift)), tot = fl.reduce((a, f) => a + f.totalShift, 0);
+        lines.push(`숲 repair ${fl.length}회 (최대 ${mx}px / 합계 ${tot}px, 폭 +${fl.reduce((a, f) => a + f.widthGrowth, 0)}px)`);
+        const last = fl[fl.length - 1]; lines.push(`  마지막: ${last.option} ${Object.entries(last.shifts).map(([k, v]) => k.replace('seed-', '') + ' ' + (v > 0 ? '+' : '') + v).join(', ')}`);
+      }
       if (r.batch) lines.push(`(배치 ${r.batch}회 합계)`);
     } else lines.push('아직 동작 없음');
     lines.push('');
@@ -248,12 +255,20 @@
 
   window.addEventListener('resize', () => render());   // 가로선 폭 = 보이는 화면 폭
 
-  function scrollToSeed() {
-    const s = tree.nodes.get(tree.roots[0]);
+  /** 명시적인 사용자 동작(“SEED로 이동”)에서만 호출한다. 자동 호출 금지. */
+  function scrollToSeed(seedId) {
+    const s = tree.nodes.get(seedId || tree.roots[0]);
     if (!s || !prevCanvas) return;
     viewport.scrollLeft = Viewport.scrollToCenter(prevCanvas.frame, s.x, viewport.clientWidth);
     viewport.scrollTop = viewport.scrollHeight;
   }
+  /** 최초 로드 / 초기화 / 불러오기에서 한 번만: 모든 SEED 의 중심을 화면 중앙에 둔다 (이후 insertion/resize/drawer 에서는 호출하지 않는다) */
+  function frameInitial() {
+    if (!prevCanvas) return;
+    viewport.scrollLeft = Viewport.scrollToCenter(prevCanvas.frame, meanRootX(), viewport.clientWidth);
+    viewport.scrollTop = viewport.scrollHeight;
+  }
+  function meanRootX() { return tree.roots.reduce((a, id) => a + tree.nodes.get(id).x, 0) / tree.roots.length; }
 
   // ── 동작 후 공통 처리 ─────────────────────────────────────────
   /** from: addChild 직전의 S0 좌표(Map). 주어지고 새 node 가 있을 때만 성장 애니메이션을 재생한다 (delete/edit/reset 등은 즉시 반영) */
@@ -296,6 +311,7 @@
       ids.push(r.node.id); lastAdded.push(r.node.id);
       strategies.push(r.strategy);
       agg.moved += r.moved; agg.maxDisp = Math.max(agg.maxDisp, r.maxDisp);
+      if (r.forest && r.forest.success) (agg.forest = agg.forest || []).push(r.forest);
       agg.totalDisp += r.totalDisp; agg.growth += r.growth; agg.stage = r.stage; agg.evals = (agg.evals || 0) + (r.evals || 0); agg.ms = (agg.ms || 0) + (r.ms || 0);
       r.movedIds.forEach((id) => { if (!agg.movedIds.includes(id)) agg.movedIds.push(id); });
     }
@@ -345,8 +361,8 @@
     dlg.querySelector('input[name=mode][value=add]').checked = true;
     $('#ed-text').value = ''; $('#ed-name').value = '';
     $('#ed-delete').hidden = !CFG.SHOW_DELETE_BUTTON;
-    $('#ed-delete').disabled = !n.parentId && tree.roots.length <= 1;
-    $('#ed-delete').title = $('#ed-delete').disabled ? '마지막 SEED 는 삭제할 수 없습니다' : '';
+    $('#ed-delete').disabled = !n.parentId;
+    $('#ed-delete').title = $('#ed-delete').disabled ? 'SEED 는 삭제할 수 없습니다' : '';
     dlg.showModal(); $('#ed-text').focus();
   }
   dlg.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener('change', () => {
@@ -420,9 +436,21 @@
   viewport.addEventListener('pointercancel', endPan);
   viewport.addEventListener('click', (e) => { if (suppressClick) { suppressClick = false; e.stopPropagation(); e.preventDefault(); } }, true);   // 드래그 끝에 생기는 click 은 버린다
 
+  // ── SEED 정보 drawer (오른쪽 overlay: TREE canvas / scroll / solver 와 무관) ──
+  const drawer = SeedDrawer.createSeedDrawer({
+    seeds: Seeds.byId,
+    els: { root: $('#seed-drawer'), title: $('#seed-drawer-title'), image: $('#seed-drawer-image'), imagePlaceholder: $('#seed-drawer-image-ph'),
+      description: $('#seed-drawer-desc'), close: $('#seed-drawer-close') },
+    onToggle: (open) => $('#stage').classList.toggle('drawer-open', open),   // sun indicator 위치만 정리 (layout 영향 없음)
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawer.isOpen() && !dlg.open) drawer.close(); });
+
   svg.addEventListener('click', (e) => {
     const g = e.target.closest('.node');
-    if (g) openEditor(g.dataset.id);
+    if (!g) return;
+    const n = tree.nodes.get(g.dataset.id);
+    if (n && !n.parentId) { drawer.open(n.id); targetId = n.id; render(); return; }   // SEED: 문장 입력창이 아니라 식물 정보 drawer (targetId = 개발 패널 버튼의 대상)
+    openEditor(g.dataset.id);
   });
 
   // ── 패널 버튼 ────────────────────────────────────────────────
@@ -434,11 +462,11 @@
     const n = +btn.dataset.n || 1;
     switch (btn.dataset.act) {
       case 'add': addMany(targetId, n); break;
-      case 'seed-child': targetId = tree.roots[0]; addMany(targetId, 1); break;
+      case 'seed-child': targetId = tree.rootOf(targetId) || tree.roots[0]; addMany(targetId, 1); break;
       case 'mid': targetId = pickMiddleNode().id; addMany(targetId, 1); break;
       case 'tight': targetId = pickTightNode().id; addMany(targetId, 1); break;
       case 'demo': {
-        const mid = demoDense(); addMany(mid.id, 2); scrollToSeed(); break;
+        const mid = demoDense(); addMany(mid.id, 2); frameInitial(); break;
       }
       case 'undo-add': {
         while (lastAdded.length && !tree.nodes.has(lastAdded[lastAdded.length - 1])) lastAdded.pop();
@@ -458,6 +486,7 @@
           if (r.unresolved) { agg.unresolvedCount = (agg.unresolvedCount || 0) + 1; continue; }   // atomic: 변경 없음
           lastAdded.push(r.node.id); grown.push(r.node.id);
           const k = r.strategy.split('/')[0]; strategies[k] = (strategies[k] || 0) + 1;
+          if (r.forest && r.forest.success) (agg.forest = agg.forest || []).push(r.forest);
           agg.moved += r.moved; agg.maxDisp = Math.max(agg.maxDisp, r.maxDisp); agg.totalDisp += r.totalDisp; agg.growth += r.growth;
         }
         agg.strategy = Object.entries(strategies).map(([k, v]) => `${k}×${v}`).join(' ');
@@ -465,9 +494,9 @@
         break;
       }
       case 'reset':
-        if (!confirm('모든 노드를 지우고 SEED 1개로 초기화할까요?')) break;
+        if (!confirm('모든 노드를 지우고 SEED 4개로 초기화할까요?')) break;
         tree = newTree(); targetId = tree.roots[0]; lastAdded = []; prevCanvas = null; frameState = null;
-        commit(null, []); scrollToSeed(); break;
+        commit(null, []); frameInitial(); break;
       case 'export': {
         const json = JSON.stringify(tree.toJSON());
         (navigator.clipboard ? navigator.clipboard.writeText(json) : Promise.reject()).then(
@@ -476,11 +505,11 @@
       }
       case 'import': {
         const raw = prompt('JSON 붙여넣기'); if (!raw) break;
-        try { tree = PlantTree.fromJSON(JSON.parse(raw), { measure, nodeMode: NODE_MODE, solver: SOLVER }); targetId = tree.roots[0]; lastAdded = []; prevCanvas = null; frameState = null; commit(null, []); scrollToSeed(); }
+        try { tree = PlantTree.fromJSON(JSON.parse(raw), { measure, nodeMode: NODE_MODE, solver: SOLVER }); targetId = tree.roots[0]; lastAdded = []; prevCanvas = null; frameState = null; commit(null, []); frameInitial(); }
         catch (err) { alert('불러오기 실패: ' + err.message); }
         break;
       }
-      case 'center': scrollToSeed(); break;
+      case 'center': scrollToSeed(tree.rootOf(targetId)); break;   // 명시적 이동: 선택한 노드가 속한 TREE 의 SEED
     }
   });
 
@@ -488,5 +517,5 @@
   window.plantTreeLab = { nodeMode: NODE_MODE, solver: SOLVER, get tree() { return tree; }, render, addMany, demoDense };
 
   render();
-  scrollToSeed();
+  frameInitial();
 })();

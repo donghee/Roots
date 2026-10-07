@@ -32,7 +32,8 @@
     BOX_CLEARANCE: 8,          // 박스끼리 최소 여백(스케치의 8px). 겹침 판정 기준
     LEVEL_STEP: 40,            // 부모 top ~ 자식 bottom 세로 간격의 단위
     LEVEL_CANDIDATES: [40, 80, 120], // 형제 배치에 쓰는 기본 세로 간격 후보
-    SEED_SPACING: 160,         // SEED 여러 개일 때 트리 사이 간격
+    SEED_SPACING: 160,         // (구) addSeed 에서 dx 를 주지 않았을 때 bounds 오른쪽 간격
+    INITIAL_SEED_GAP: 360,     // 초기 SEED 들 사이 중심 간 거리(px). 초기 위치일 뿐 — 고정 column/lane 이 아니다         // SEED 여러 개일 때 트리 사이 간격
     MIN_RISE_RATIO: 0.25,      // 가지 기울기 하한: 세로 상승 >= 가로 이동 × 이 값 (멀수록 더 높이 올라가 가지가 한 줄로 겹치지 않음)
     MAX_LEVEL: 8,              // LEVEL_CANDIDATES 로 안 될 때 확장해서 쓸 수 있는 최대 레벨(×LEVEL_STEP)
 
@@ -88,7 +89,7 @@
     // ── 시각 표현 (렌더링 전용: 노드 좌표 / 충돌 / solver 에는 영향 없음) ──
     BRANCH_STROKE_WIDTH: 0.6,   // branch / trunk 선 굵기(px). 이전 1.6 → 1 → 0.8 → 0.4 → 0.6
     GROUND_STROKE_WIDTH: 1,     // 가로 기준선 굵기(px). 이전 1
-    SEED_DISPLAY: 'icon',       // 'icon' | 'icon+text' | 'text' — SEED 는 일반 문장 노드와 다른 별도 렌더 경로를 쓴다
+    SEED_DISPLAY: 'icon+text',  // 'icon' | 'icon+text' | 'text' — SEED 는 일반 문장 노드와 다른 별도 렌더 경로를 쓴다 (이름은 SEED 데이터에서 온다)
     SEED_ICON_SIZE: 24,         // 씨앗(물방울) 아이콘 높이(px)
     SEED_ICON_GAP: 6,           // 가로 기준선과 아이콘 꼭대기 사이 간격(px)
     SEED_LABEL_GAP: 4,          // 아이콘 아래 라벨(icon+text / text 모드) 간격(px)
@@ -100,8 +101,18 @@
     GROUND_DOT_GAP_Y: 8,
     GROUND_DOT_OPACITY: 0.7,
     SERVER_ICON_STROKE: 0.8,    // 우상단 sun(서버 indicator) 선 굵기
+    SEED_DRAWER_WIDTH: 380,     // 오른쪽 SEED 정보 drawer 폭(px). overlay 이므로 TREE canvas/scroll 에 영향 없음
     DRAG_PAN_THRESHOLD: 4,      // 이 거리(px) 이상 움직이면 클릭이 아니라 드래그 이동으로 본다
     ANIMATION_DURATION: 1500,   // addChild 성장 애니메이션(ms). 0 이면 즉시 반영. 렌더링 전용 (S0→S1 보간만 하고 solver/좌표는 건드리지 않음)
+
+    // ── ForestSolver (SEED 사이 간격 자동 확장, home-tree repair 가 unresolved 일 때만) ──
+    FOREST: {
+      ENABLED: true,
+      MAX_SHIFT_SLOTS: 8,       // 한 번에 벌릴 수 있는 최대 이동량 = 이 값 × (NODE_WIDTH + BOX_CLEARANCE)
+      RESOLUTION: 8,            // 최소 이동량을 이분 탐색할 때의 해상도(px)
+      LADDER_SLOTS: [1 / 16, 1 / 8, 1 / 4, 3 / 8, 1 / 2, 3 / 4, 1, 3 / 2, 2, 3, 4, 6],   // 이동량 사다리 (slot 배수). 이 값들을 작은 것부터 시험하고 마지막에 이분 탐색으로 줄인다
+      DRY_RUN_MAX_STAGE: 'D',   // 복제본 시험에서 repair 가 올라갈 최대 단계 (E 는 비싸다). 실제 적용 후 재시도는 전 단계를 쓴다
+    },
 
     // ── 캔버스 ────────────────────────────────────────────────
     CANVAS_MARGIN: 80,
@@ -110,6 +121,6 @@
     SHOW_DELETED_TEXT: false,   // soft-deleted 문장 text 표시 (false = 숨김). collision 정책과 무관한 렌더 전용
     SHOW_DELETED_BRANCH: true,  // soft-deleted 노드의 branch 표시 (나중에 false 로 바꿔 흔적을 숨길 수 있다). collision 정책과 무관
     SHOW_DELETE_BUTTON: true, // 최종 결과에서는 false (추후 관리자 모드에서만 노출)
-    STORAGE_KEY: 'plant-tree-v1',
+    STORAGE_KEY: 'plant-tree-v2',   // v2: SEED 4개(forest) 스키마. v1(SEED 1개) 데이터는 건드리지 않는다
   });
 });

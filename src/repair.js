@@ -47,6 +47,9 @@
       this.sub = new Map();
       const walk = (id) => { const n = tree.nodes.get(id); const arr = [id]; for (const c of n.children) for (const x of walk(c)) arr.push(x); this.sub.set(id, arr); return arr; };
       for (const r of tree.roots) walk(r);
+      // TREE 소속: 새 node 가 속한 TREE(home) 의 노드만 움직인다. 다른 TREE 는 움직일 수 없는 obstacle 이다 (forest-level 이동은 이번 solver 의 범위 밖).
+      this.rootOf = new Map(); for (const r of tree.roots) for (const id of this.sub.get(r)) this.rootOf.set(id, r);
+      this.homeRoot = this.node ? this.rootOf.get(this.newId) : null;
       this.subSet = new Map(); // 지연 생성
       this.evals = 0;
       // 새 노드 envelope (현재 config 의 normal/local 범위): level 1..MAX_LEVEL, |dx| ≤ reach
@@ -128,7 +131,8 @@
     }
 
     inSub(rootId, id) { let s = this.subSet.get(rootId); if (!s) { s = new Set(this.sub.get(rootId)); this.subSet.set(rootId, s); } return s.has(id); }
-    unitOk(id) { return !this.rootIds.has(id) && !this.t.nodes.get(id).deleted && (this.stage.all || this.allowed.has(id)); }
+    unitOk(id) { return !this.rootIds.has(id) && !this.t.nodes.get(id).deleted && this.inHome(id) && (this.stage.all || this.allowed.has(id)); }
+    inHome(id) { return this.homeRoot === null || this.rootOf.get(id) === this.homeRoot; }
 
     // ── 후보 생성 ────────────────────────────────────────────
     levelDeltas(u, o) {
@@ -367,7 +371,7 @@
       const exclude = new Set();                                    // 직접 충돌한 unit, 그 서브트리, 조상은 제외 (그건 일반 repair 의 몫)
       for (const id of P) { for (const x of this.sub.get(id)) exclude.add(x); let a = t.nodes.get(id); while (a.parentId) { a = t.nodes.get(a.parentId); exclude.add(a.id); } }
       const slot = this.cfg.NODE_WIDTH + this.cfg.BOX_CLEARANCE;
-      const units = t.solid.filter((q) => !exclude.has(q.id) && !this.rootIds.has(q.id) && Math.abs(q.x - cx) <= 1.6 * slot && Math.abs(q.y - cy) <= 160)
+      const units = t.solid.filter((q) => !exclude.has(q.id) && !this.rootIds.has(q.id) && this.inHome(q.id) && Math.abs(q.x - cx) <= 1.6 * slot && Math.abs(q.y - cy) <= 160)
         .sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy) || a.seq - b.seq).slice(0, pc.units);
       const cands = [];
       for (const q of units) {
@@ -480,7 +484,8 @@
       const a = S.stageA();
       if (a && S.verify(a)) return finish(a, 'A');
     }
-    for (const name of ['B', 'C', 'D', 'E']) {
+    const order = ['B', 'C', 'D', 'E'], lastStage = S.rc.MAX_STAGE ? order.indexOf(S.rc.MAX_STAGE) + 1 : order.length;   // MAX_STAGE: ForestSolver 의 dry-run 에서만 쓰는 상한 (기본은 E 까지)
+    for (const name of order.slice(0, lastStage)) {
       tried.push(name);
       const st = S.search(name);
       infos[name] = Object.assign({}, S.info);

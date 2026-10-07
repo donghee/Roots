@@ -20,9 +20,9 @@
  *   3) 그래도 안 되면 먼 빈 공간(fallback). 노드 압축(간격 줄이기)은 어디에도 없다.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./config.js'), require('./repair.js'));
-  else root.PlantTreeLayout = factory(root.PlantTreeConfig, root.PlantTreeRepair);
-})(typeof self !== 'undefined' ? self : this, function (CONFIG, Repair) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./config.js'), require('./repair.js'), require('./forest.js'));
+  else root.PlantTreeLayout = factory(root.PlantTreeConfig, root.PlantTreeRepair, root.PlantTreeForest);
+})(typeof self !== 'undefined' ? self : this, function (CONFIG, Repair, Forest) {
   'use strict';
 
   // ── 텍스트 줄바꿈 ───────────────────────────────────────────
@@ -69,6 +69,7 @@
       this.cfg = Object.assign({}, CONFIG, over);
       this.cfg.COST = Object.assign({}, CONFIG.COST, over.COST || {});
       this.cfg.REPAIR = Object.assign({}, CONFIG.REPAIR, over.REPAIR || {});
+      this.cfg.FOREST = Object.assign({}, CONFIG.FOREST, over.FOREST || {});
       // 단계 설정은 필드 단위로 병합한다 (STAGES.E = { prep: false } 처럼 일부만 덮어써도 나머지는 유지)
       this.cfg.REPAIR.STAGES = {};
       for (const k of Object.keys(CONFIG.REPAIR.STAGES)) this.cfg.REPAIR.STAGES[k] = Object.assign({}, CONFIG.REPAIR.STAGES[k], ((over.REPAIR || {}).STAGES || {})[k] || {});
@@ -82,7 +83,8 @@
       this.solid = [];
       this._nextId = 1;
       this._nextSeq = 1;
-      if (opts.seed !== false) this.addSeed();
+      if (opts.seeds) this._createSeeds(opts.seeds);                 // 명시적 SEED 목록 (id/name): 하나의 canvas 에 나란히, TREE 마다 하나
+      else if (opts.seed !== false) this.addSeed();
     }
 
     // ── 노드 생성/텍스트 ──────────────────────────────────────
@@ -120,13 +122,36 @@
       node.h = 2 * c.NODE_PAD + node.lines.length * c.LINE_HEIGHT;
     }
 
+    /**
+     * SEED(= TREE root) 추가. data: { id?, name?, text?, dx? }
+     *  - id 를 주면 그 id 를 그대로 쓴다 (안정적인 SEED id). 일반 node id 카운터는 소비하지 않는다.
+     *  - dx 를 주면 그 world x 에 놓는다. 없으면 기존처럼 현재 bounds 오른쪽에 SEED_SPACING 만큼 띄운다.
+     * SEED 의 world 위치는 insertion 중에는 고정이지만(solver 의 hard constraint), 값 자체는 평범한 dx 라서 나중에 forest-level 이동도 가능하다.
+     */
     addSeed(data = {}) {
       this.recompute();
-      const n = this._newNode(null, { text: data.text || this.cfg.SEED_TEXT, name: data.name || '' });
-      if (this.roots.length) n.dx = this.bounds().maxX + this.cfg.SEED_SPACING + n.w / 2;
+      if (data.id && this.nodes.has(data.id)) throw new Error('duplicate seed id ' + data.id);
+      const savedId = this._nextId;
+      const n = this._newNode(null, { text: data.text || data.name || this.cfg.SEED_TEXT, name: data.name || '' });
+      if (data.id) { this.nodes.delete(n.id); this._nextId = savedId; n.id = data.id; this.nodes.set(n.id, n); }
+      if (data.dx !== undefined) n.dx = data.dx;
+      else if (this.roots.length) n.dx = this.bounds().maxX + this.cfg.SEED_SPACING + n.w / 2;
       this.roots.push(n.id);
       this.recompute();
       return n;
+    }
+
+    /** 초기 배치: 같은 ground line 위에 INITIAL_SEED_GAP(중심 간 거리) 간격으로 나란히. 고정 column/lane 이 아니라 "초기 위치"일 뿐이다. */
+    _createSeeds(list) {
+      const n = list.length, gap = this.cfg.INITIAL_SEED_GAP;
+      list.forEach((s, i) => this.addSeed({ id: s.id, name: s.name, text: s.name, dx: Math.round((i - (n - 1) / 2) * gap) }));
+    }
+
+    /** 노드가 속한 TREE 의 root(SEED) id */
+    rootOf(id) {
+      let n = this.nodes.get(id);
+      while (n && n.parentId) n = this.nodes.get(n.parentId);
+      return n ? n.id : null;
     }
 
     // ── 파생 좌표 ─────────────────────────────────────────────
@@ -774,7 +799,7 @@
      * 새 insertion solver: S1 = S0 + Δ. 실패하면 S0 그대로(atomic)이며 { unresolved: true, node: null } 을 돌려준다.
      * SEED 는 어떤 경우에도 움직이지 않는다. 전체 재배치는 없다.
      */
-    _addChildRepair(parent, data) {
+    _addChildRepair(parent, data, solveOverrides) {
       const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const ctx = { base: this._snapshot(), baseB: this.bounds() };
       const branchSum0 = this._branchSum();
@@ -783,7 +808,7 @@
       parent.children.push(node.id);
       node.dx = 0; node.level = 1;
       this.recompute();
-      const res = Repair.solve(this, { node, parent, S0: ctx.base, baseB: ctx.baseB, branchSum0 });
+      const res = Repair.solve(this, { node, parent, S0: ctx.base, baseB: ctx.baseB, branchSum0 }, solveOverrides);
       if (!res.ok) {
         const diag = this.cfg.REPAIR.DIAGNOSE ? { stagesInfo: res.stagesInfo, extended: res.session.extendedPlacement() } : undefined;
         // atomic rollback: 새 노드 제거, id/seq 카운터 복원, 기존 dx/level 은 solver 가 건드리지 않았다
@@ -802,12 +827,42 @@
         conflicts: this.findConflicts().length };
     }
 
+    /**
+     * insertion = home-tree repair → (unresolved 일 때만) ForestSolver 로 이웃 TREE 그룹을 수평 이동 → 같은 insertion 재시도.
+     * 전체가 atomic: 재시도까지 실패하면 SEED/TREE 위치를 원래대로 되돌린다 (SEED 간격만 벌어진 상태가 남지 않는다).
+     */
+    _addChildForest(parent, data) {
+      const first = this._addChildRepair(parent, data);
+      if (!first.unresolved || this.roots.length < 2 || !this.cfg.FOREST.ENABLED || parent.deleted) return first;
+      const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      this.recompute();
+      const before = this._snapshot(), width0 = (() => { const b = this.bounds(); return b.maxX - b.minX; })();
+      const plan = Forest.plan(this, parent, data);
+      if (!plan || plan.none) { first.forest = { tried: !!plan, success: false, tested: plan ? plan.tested : 0, ms: plan ? plan.ms : 0 }; return first; }
+      Forest.applyShifts(this, plan.shifts, +1);
+      const res = this._addChildRepair(parent, data);
+      if (res.unresolved) {                              // 실패: 모든 TREE 위치 원복 (atomic)
+        Forest.applyShifts(this, plan.shifts, -1);
+        first.forest = { tried: true, success: false, tested: plan.tested, ms: plan.ms, option: plan.option, D: plan.D };
+        return first;
+      }
+      const moved = []; let maxD = 0, totD = 0;
+      for (const [id, [bx, by]] of before) { const n = this.nodes.get(id); if (!n) continue; const d = Math.hypot(n.x - bx, n.y - by); if (d > 0.5) { moved.push(id); totD += d; if (d > maxD) maxD = d; } }
+      const seeds = {}; for (const [id, d] of plan.shifts) seeds[id] = d;
+      const b = this.bounds();
+      res.movedIds = moved; res.moved = moved.length; res.maxDisp = Math.round(maxD); res.totalDisp = Math.round(totD);   // forest 이동 포함(S0 = 이 insertion 직전)
+      res.forest = { tried: true, success: true, home: this.rootOf(parent.id), option: plan.option, D: plan.D, shifts: seeds, tested: plan.tested,
+        maxShift: plan.D, totalShift: [...plan.shifts.values()].reduce((a, d) => a + Math.abs(d), 0), widthGrowth: Math.round((b.maxX - b.minX) - width0),
+        ms: (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0 };
+      return res;
+    }
+
     addChild(parentId, data) {
       const parent = this.nodes.get(parentId);
       if (!parent) throw new Error('unknown parent ' + parentId);
       if (parent.deleted) return { nodeId: null, node: null, unresolved: true, reason: 'deleted-parent', strategy: 'unresolved', moved: 0, movedIds: [], maxDisp: 0, totalDisp: 0, growth: 0, conflicts: 0 };
       this.recompute();
-      if (this.solver === 'repair') return this._addChildRepair(parent, data);
+      if (this.solver === 'repair') return this._addChildForest(parent, data);
       const ctx = { base: this._snapshot(), baseB: this.bounds() };
       const node = this._newNode(parentId, data);
       parent.children.push(node.id);
@@ -860,6 +915,7 @@
       const FIELDS = ['text', 'name', 'lines', 'w', 'h', 'fontWeight', 'top'];
       const fail = (reason) => Object.assign(this._frozenResult(n, true), { reason });
       if (n.deleted) return fail('deleted');
+      if (n.parentId === null) return fail('seed');          // SEED(이름)는 문장 편집 대상이 아니다
       this.recompute();
       const saved = {}; for (const k of FIELDS) saved[k] = n[k];
       const rollback = (reason) => { for (const k of FIELDS) n[k] = saved[k]; this.recompute(); return fail(reason); };
@@ -915,7 +971,7 @@
     }
 
     static fromJSON(json, opts = {}) {
-      const t = new PlantTree(Object.assign({}, opts, { seed: false }));
+      const t = new PlantTree(Object.assign({}, opts, { seed: false, seeds: undefined }));
       t._nextId = json.nextId; t._nextSeq = json.nextSeq;
       for (const d of json.nodes) {
         const n = t._newNode(d.parentId, d);
