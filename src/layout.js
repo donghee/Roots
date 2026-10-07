@@ -20,17 +20,17 @@
  *   3) 그래도 안 되면 먼 빈 공간(fallback). 노드 압축(간격 줄이기)은 어디에도 없다.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./config.js'));
-  else root.PlantTreeLayout = factory(root.PlantTreeConfig);
-})(typeof self !== 'undefined' ? self : this, function (CONFIG) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./config.js'), require('./repair.js'));
+  else root.PlantTreeLayout = factory(root.PlantTreeConfig, root.PlantTreeRepair);
+})(typeof self !== 'undefined' ? self : this, function (CONFIG, Repair) {
   'use strict';
 
   // ── 텍스트 줄바꿈 ───────────────────────────────────────────
   function makeApproxMeasure(cfg) {
-    return function (s) {
+    return function (s, weight) {
       let w = 0;
       for (const ch of s) w += ch.charCodeAt(0) > 0x2e80 ? cfg.FONT_SIZE : cfg.FONT_SIZE * 0.55;
-      return w;
+      return weight >= 600 ? w * 1.06 : w;
     };
   }
 
@@ -68,7 +68,14 @@
       const over = opts.config || {};
       this.cfg = Object.assign({}, CONFIG, over);
       this.cfg.COST = Object.assign({}, CONFIG.COST, over.COST || {});
+      this.cfg.REPAIR = Object.assign({}, CONFIG.REPAIR, over.REPAIR || {});
+      // 단계 설정은 필드 단위로 병합한다 (STAGES.E = { prep: false } 처럼 일부만 덮어써도 나머지는 유지)
+      this.cfg.REPAIR.STAGES = {};
+      for (const k of Object.keys(CONFIG.REPAIR.STAGES)) this.cfg.REPAIR.STAGES[k] = Object.assign({}, CONFIG.REPAIR.STAGES[k], ((over.REPAIR || {}).STAGES || {})[k] || {});
+      // 'repair' = 2D displacement repair(기본, atomic) / 'legacy' = 기존 free→push→slab→far→globalRelayout (비교용)
+      this.solver = opts.solver || PlantTree.defaultSolver || this.cfg.INSERT_SOLVER;
       this.measure = opts.measure || makeApproxMeasure(this.cfg);
+      this.nodeMode = opts.nodeMode || this.cfg.NODE_MODE;
       this.nodes = new Map();
       this.roots = [];
       this.order = [];
@@ -83,7 +90,7 @@
         id: 'n' + this._nextId++, parentId, children: [],
         text: data.text || '', name: data.name || '',
         dx: 0, level: 1, seq: this._nextSeq++,
-        lines: [], nameText: '', h: 0,
+        lines: [], w: 0, h: 0,
         x: 0, y: 0, top: 0, samples: null, bbox: null,
       };
       this._layoutText(node);
@@ -91,19 +98,31 @@
       return node;
     }
 
+    /**
+     * 줄바꿈 + 박스 크기. 이 줄들이 그대로 SVG 에 그려진다(브라우저가 다시 줄바꿈하지 않음).
+     *  fixed    : w = NODE_WIDTH
+     *  measured : w = min(NODE_WIDTH, 가장 긴 줄의 실측 폭 + 2×PAD)   (NODE_WIDTH 는 최대 폭)
+     * 이름(name)은 화면에 표시하지 않으므로 박스 크기에 반영하지 않는다(데이터로만 보존).
+     */
     _layoutText(node) {
       const c = this.cfg;
+      const weight = node.parentId === null ? c.SEED_FONT_WEIGHT : c.FONT_WEIGHT;
+      const m = (s) => this.measure(s, weight);
       const inner = c.NODE_WIDTH - 2 * c.NODE_PAD;
-      node.lines = wrapText(node.text, inner, this.measure);
-      const nameMeasure = (s) => this.measure(s) * (c.NAME_FONT_SIZE / c.FONT_SIZE);
-      node.nameText = node.name ? fitText('— ' + node.name, inner, nameMeasure) : '';
-      node.h = 2 * c.NODE_PAD + node.lines.length * c.LINE_HEIGHT + (node.nameText ? c.NAME_LINE_HEIGHT : 0);
+      node.lines = wrapText(node.text, inner, m);
+      node.fontWeight = weight;
+      if (this.nodeMode === 'measured') {
+        let tw = 0;
+        for (const ln of node.lines) tw = Math.max(tw, m(ln));
+        node.w = Math.min(c.NODE_WIDTH, Math.ceil(tw) + 2 * c.NODE_PAD);
+      } else node.w = c.NODE_WIDTH;
+      node.h = 2 * c.NODE_PAD + node.lines.length * c.LINE_HEIGHT;
     }
 
     addSeed(data = {}) {
       this.recompute();
       const n = this._newNode(null, { text: data.text || this.cfg.SEED_TEXT, name: data.name || '' });
-      if (this.roots.length) n.dx = this.bounds().maxX + this.cfg.SEED_SPACING + this.cfg.NODE_WIDTH / 2;
+      if (this.roots.length) n.dx = this.bounds().maxX + this.cfg.SEED_SPACING + n.w / 2;
       this.roots.push(n.id);
       this.recompute();
       return n;
@@ -155,12 +174,11 @@
     }
 
     bounds() {
-      const W = this.cfg.NODE_WIDTH;
       if (!this.order.length) return { minX: 0, maxX: 0, minY: 0, maxY: 0 };
       let minX = Infinity, maxX = -Infinity, maxY = 0;
       for (const n of this.order) {
-        if (n.x - W / 2 < minX) minX = n.x - W / 2;
-        if (n.x + W / 2 > maxX) maxX = n.x + W / 2;
+        if (n.x - n.w / 2 < minX) minX = n.x - n.w / 2;
+        if (n.x + n.w / 2 > maxX) maxX = n.x + n.w / 2;
         if (n.top > maxY) maxY = n.top;
       }
       return { minX, maxX, minY: 0, maxY };
@@ -173,16 +191,16 @@
     }
 
     _boxesOverlap(a, b) {
-      const c = this.cfg, W = c.NODE_WIDTH, C = c.BOX_CLEARANCE;
+      const C = this.cfg.BOX_CLEARANCE;
       const gap = this._boxGap(a, b);
-      return Math.abs(a.x - b.x) < W + gap && a.y < b.top + C && b.y < a.top + C;
+      return Math.abs(a.x - b.x) < (a.w + b.w) / 2 + gap && a.y < b.top + C && b.y < a.top + C;
     }
 
     /** n 의 가지(곡선)가 박스 b 를 관통하면 {minX,maxX} (관통한 샘플 x 범위), 아니면 null */
     _branchHits(n, b) {
-      const c = this.cfg, W = c.NODE_WIDTH, m = c.BRANCH_MARGIN;
+      const m = this.cfg.BRANCH_MARGIN;
       const bb = n.bbox;
-      const l = b.x - W / 2 - m, r = b.x + W / 2 + m, lo = b.y - m, hi = b.top + m;
+      const l = b.x - b.w / 2 - m, r = b.x + b.w / 2 + m, lo = b.y - m, hi = b.top + m;
       if (bb.maxX < l || bb.minX > r || bb.maxY < lo || bb.minY > hi) return null;
       let minX = Infinity, maxX = -Infinity;
       for (const s of n.samples) {
@@ -197,13 +215,13 @@
      *  - branch: 어떤 가지가 부모/자식이 아닌 다른 박스를 관통 (부모-자식 관계가 읽히지 않음)
      */
     findConflicts() {
-      const out = [], W = this.cfg.NODE_WIDTH, C = this.cfg.BOX_CLEARANCE, o = this.order;
+      const out = [], C = this.cfg.BOX_CLEARANCE, o = this.order;
       for (let i = 0; i < o.length; i++) {
         for (let j = i + 1; j < o.length; j++) {
           const a = o[i], b = o[j];
           const gap = this._boxGap(a, b);
-          const ddx = Math.abs(a.x - b.x);
-          if (ddx < W + gap && a.y < b.top + C && b.y < a.top + C) out.push({ type: 'box', a, b, need: W + gap - ddx });
+          const ddx = Math.abs(a.x - b.x), span = (a.w + b.w) / 2 + gap;
+          if (ddx < span && a.y < b.top + C && b.y < a.top + C) out.push({ type: 'box', a, b, need: span - ddx });
         }
       }
       for (const n of o) {
@@ -215,6 +233,39 @@
         }
       }
       return out;
+    }
+
+    /**
+     * n 의 가지가 (움직일 수 없는) 박스 b 를 관통하지 않게 하려면 n 을 sd 방향으로 최소 얼마나 옮겨야 하는가.
+     * 가지 곡선은 부모 top 중앙에서 거의 수직으로 올라가므로, 박스 높이에서 곡선이 지나는 x 는 가지 끝 x 보다 훨씬 안쪽이다.
+     * 그래서 "끝 x 가 박스 가장자리를 넘으면 된다"는 추정은 틀리고(계속 관통), 실제 곡선을 샘플링해서 구해야 한다.
+     *  translate=false : 가지 끝만 이동(부모 고정)   translate=true : 가지 전체 평행이동(부모도 같이 이동)
+     * MAX_PUSH_DISTANCE 안에서 불가능하면 null (예: 레벨이 높을수록 수직 구간이 길어져 어떤 dx 로도 못 피하는 경우).
+     */
+    _branchClearShift(n, b, sd, translate) {
+      const c = this.cfg, m = c.BRANCH_MARGIN, S = c.BRANCH_SAMPLES, k = c.BRANCH_CURVE_K;
+      const p = this.nodes.get(n.parentId);
+      const l = b.x - b.w / 2 - m, r = b.x + b.w / 2 + m, lo = b.y - m, hi = b.top + m;
+      const y0 = p.top, y1 = n.y, dy = y1 - y0;
+      const ts = [], ys = [], wEnd = [];
+      for (let i = 1; i < S; i++) {
+        const t = i / S, u = 1 - t;
+        const y = u * u * u * y0 + 3 * u * u * t * (y0 + dy * k) + 3 * u * t * t * (y1 - dy * k) + t * t * t * y1;
+        if (y <= lo || y >= hi) continue;              // 박스 높이 밖의 샘플은 관통 판정에 무관
+        ts.push(u * u * u + 3 * u * u * t);            // 시작 x 의 가중치
+        wEnd.push(3 * u * t * t + t * t * t);          // 끝 x 의 가중치
+      }
+      if (!ts.length) return 1;
+      for (let a = 1; a <= c.MAX_PUSH_DISTANCE; a += 2) {
+        const x0 = p.x + (translate ? sd * a : 0), x1 = n.x + sd * a;
+        let hit = false;
+        for (let i = 0; i < ts.length; i++) {
+          const x = ts[i] * x0 + wEnd[i] * x1;
+          if (x > l && x < r) { hit = true; break; }
+        }
+        if (!hit) return a;
+      }
+      return null;
     }
 
     /** 가지가 너무 납작한가 (세로 상승 < 가로 이동 × MIN_RISE_RATIO) */
@@ -309,7 +360,7 @@
      *  pivot 의 조상을 움직여야만 풀리면 실패(false).
      */
     _resolve(pivot, mode) {
-      const W = this.cfg.NODE_WIDTH, C = this.cfg.BOX_CLEARANCE, bm = this.cfg.BRANCH_MARGIN;
+      const C = this.cfg.BOX_CLEARANCE, bm = this.cfg.BRANCH_MARGIN;
       const base = this._saveState();
       const side = new Map();            // id → +1 | -1
       const extra = new Map();           // id → 이 노드만 바깥쪽으로 더 미는 거리
@@ -362,8 +413,8 @@
         const movable = (m) => !this._isAncestorOrSelf(m, pivot);
         // 가지 관통을 풀기 위해 박스 b 를 sd 방향으로 밀어야 하는 거리
         const clearAmt = (b, sd, c) => Math.max(1, sd > 0
-          ? Math.ceil(c.maxX + bm - (b.x - W / 2)) + 1
-          : Math.ceil(b.x + W / 2 - (c.minX - bm)) + 1);
+          ? Math.ceil(c.maxX + bm - (b.x - b.w / 2)) + 1
+          : Math.ceil(b.x + b.w / 2 - (c.minX - bm)) + 1);
         const raise = (sd, amount) => { if (amount > inc[sd]) inc[sd] = amount; progressed = true; };
         // 가지가 박스를 스치면 먼저 그 노드를 한 레벨 올려 본다(가지가 박스 위로 지나가게). 몇 번 해도 안 되면 spread.
         const bump = (n) => {
@@ -417,8 +468,8 @@
               if (p && !snap.has(p.id) && movable(p)) { if (!want(p, sn, 0)) return false; progressed = true; }
               else {
                 const x0 = p ? p.x : n.x, X = Math.abs(n.x - x0), rel = sn > 0 ? c.maxX - x0 : x0 - c.minX;
-                const edge = sn > 0 ? b.x + W / 2 + bm : x0 - (b.x - W / 2 - bm);
-                const e = Math.min(rel > 1 && X > 1 ? X * (edge / rel - 1) + 1 : 24, 2 * (W + C));
+                const edge = sn > 0 ? b.x + b.w / 2 + bm : x0 - (b.x - b.w / 2 - bm);
+                const e = Math.min(rel > 1 && X > 1 ? X * (edge / rel - 1) + 1 : 24, 2 * (b.w + C));
                 if (!bump(n) && !spread(n, e)) return false;
               }
               continue;
@@ -430,13 +481,13 @@
             if (sn !== undefined) {                       // 늘어난 가지가 안 밀린 박스를 관통
               const s2 = sgn(b.x - mid, b.x - n.x);
               if (movable(b)) { if (!want(b, s2, clearAmt(b, s2, c))) return false; }
-              else raise(sn, Math.max(4, Math.ceil(sn * (b.x + sn * (W / 2 + C) - n.x))));
+              else raise(sn, Math.max(4, Math.ceil(sn * (b.x + sn * (b.w / 2 + C) - n.x))));
               continue;
             }
             // 둘 다 안 밀림: pivot 관련 충돌이거나 편집으로 생긴 기존 충돌
             if (b === pivot || !movable(b)) {
               const sd = sgn(n.x - b.x, 1);
-              const target = b.x + sd * (W / 2 + C);
+              const target = b.x + sd * (b.w / 2 + C);
               if (!want(n, sd, Math.max(4, Math.ceil(sd * (target - n.x))))) return false;
             } else {
               const sd = sgn(b.x - mid, b.x - pivot.x);
@@ -475,8 +526,7 @@
     }
 
     _growthIf(n, B) {
-      const W = this.cfg.NODE_WIDTH;
-      const minX = Math.min(B.minX, n.x - W / 2), maxX = Math.max(B.maxX, n.x + W / 2), maxY = Math.max(B.maxY, n.top);
+      const minX = Math.min(B.minX, n.x - n.w / 2), maxX = Math.max(B.maxX, n.x + n.w / 2), maxY = Math.max(B.maxY, n.top);
       return (maxX - minX) - (B.maxX - B.minX) + (maxY - B.maxY);
     }
 
@@ -511,7 +561,7 @@
       let dL = 0, dR = 0;
       for (const b of this.order) {
         if (b === node || !(b.y < node.top + C && node.y < b.top + C)) continue;
-        const need = W + this._boxGap(b, node) - Math.abs(b.x - xp);
+        const need = (b.w + node.w) / 2 + this._boxGap(b, node) - Math.abs(b.x - xp);
         if (need > 0) { if (b.x < xp) dL = Math.max(dL, need); else dR = Math.max(dR, need); }
       }
       const orig = this.order.map((n) => [n, n.x]);
@@ -547,14 +597,14 @@
      * 압축은 하지 않는다 — 폭/높이는 필요한 만큼 커진다.
      */
     _globalRelayout() {
-      const c = this.cfg, W = c.NODE_WIDTH, C = c.BOX_CLEARANCE, G = c.SIBLING_HORIZONTAL_GAP;
+      const c = this.cfg, C = c.BOX_CLEARANCE, G = c.SIBLING_HORIZONTAL_GAP;
       this.recompute();
       const xs = new Map(this.order.map((n) => [n.id, n.x]));
       const ext = new Map();
       const layout = (n) => {
         const kids = n.children.map((id) => this.nodes.get(id)).sort((a, b) => xs.get(a.id) - xs.get(b.id));
         kids.forEach(layout);
-        let lo = -W / 2, hi = W / 2;
+        let lo = -n.w / 2, hi = n.w / 2;
         if (kids.length) {
           const pos = [];
           let cursor = 0;
@@ -591,15 +641,18 @@
     _choosePlacement(node, parent, ctx) {
       const c = this.cfg, W = c.NODE_WIDTH, w = c.COST;
       const sibs = parent.children.filter((id) => id !== node.id).map((id) => this.nodes.get(id));
-      const slot = W + c.BOX_CLEARANCE + c.SIBLING_HORIZONTAL_GAP, half = slot / 2;
+      // 격자 간격의 기준 폭: fixed 모드에서는 항상 NODE_WIDTH, measured 모드에서는 새 노드와 형제 중 가장 넓은 박스
+      const slotW = Math.max(node.w, ...sibs.map((s) => s.w));
+      const slot = slotW + c.BOX_CLEARANCE + c.SIBLING_HORIZONTAL_GAP, half = slot / 2;
 
       // 0) leaf 형제 1개 → 좌우 대칭 한 쌍
       if (sibs.length === 1 && sibs[0].children.length === 0) {
         const saved = this._saveState();
-        sibs[0].dx = -half; sibs[0].level = 1;
-        node.dx = half; node.level = 1;
+        const pairHalf = (sibs[0].w + node.w) / 4 + (c.BOX_CLEARANCE + c.SIBLING_HORIZONTAL_GAP) / 2; // fixed: 기존 half 와 동일
+        sibs[0].dx = -pairHalf; sibs[0].level = 1;
+        node.dx = pairHalf; node.level = 1;
         this.recompute();
-        if (!this.findConflicts().length) return { strategy: 'pair', pen: half };
+        if (!this.findConflicts().length) return { strategy: 'pair', pen: pairHalf };
         this._restoreState(saved);
         this.recompute();
       }
@@ -696,10 +749,62 @@
       };
     }
 
+    /** 모든 가지 길이의 합 (insertion 지표용) */
+    _branchSum() {
+      let s = 0;
+      for (const n of this.order) if (n.parentId) { const p = this.nodes.get(n.parentId); s += Math.hypot(n.x - p.x, n.y - p.top); }
+      return s;
+    }
+
+    /** 구조 hard 제약: 모든 edge 에서 child.y > parent.y (child 는 항상 parent 보다 위), level ≥ 1 */
+    findStructuralViolations() {
+      const out = [];
+      for (const n of this.order) {
+        if (!n.parentId) continue;
+        const p = this.nodes.get(n.parentId);
+        if (!(n.y > p.y)) out.push({ type: 'child-not-above', n, p });
+        if (n.level < 1) out.push({ type: 'level<1', n, p });
+      }
+      return out;
+    }
+
+    /**
+     * 새 insertion solver: S1 = S0 + Δ. 실패하면 S0 그대로(atomic)이며 { unresolved: true, node: null } 을 돌려준다.
+     * SEED 는 어떤 경우에도 움직이지 않는다. 전체 재배치는 없다.
+     */
+    _addChildRepair(parent, data) {
+      const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const ctx = { base: this._snapshot(), baseB: this.bounds() };
+      const branchSum0 = this._branchSum();
+      const counters = [this._nextId, this._nextSeq];
+      const node = this._newNode(parent.id, data);
+      parent.children.push(node.id);
+      node.dx = 0; node.level = 1;
+      this.recompute();
+      const res = Repair.solve(this, { node, parent, S0: ctx.base, baseB: ctx.baseB, branchSum0 });
+      if (!res.ok) {
+        const diag = this.cfg.REPAIR.DIAGNOSE ? { stagesInfo: res.stagesInfo, extended: res.session.extendedPlacement() } : undefined;
+        // atomic rollback: 새 노드 제거, id/seq 카운터 복원, 기존 dx/level 은 solver 가 건드리지 않았다
+        parent.children.pop(); this.nodes.delete(node.id);
+        this._nextId = counters[0]; this._nextSeq = counters[1];
+        this.recompute();
+        return { nodeId: null, node: null, unresolved: true, strategy: 'unresolved', stage: null, stagesTried: res.stagesTried, evals: res.evals, ms: res.ms,
+          moved: 0, movedIds: [], maxDisp: 0, totalDisp: 0, growth: 0, conflicts: this.findConflicts().length, diag };
+      }
+      this.recompute();
+      const ev = this._evaluate(ctx, 0);
+      const movedIds = [];
+      for (const [id, [bx, by]] of ctx.base) { const n = this.nodes.get(id); if (n && Math.hypot(n.x - bx, n.y - by) > 0.5) movedIds.push(id); }
+      return { nodeId: node.id, node, unresolved: false, strategy: 'repair:' + res.stage, stage: res.stage, via: res.via, stagesTried: res.stagesTried, evals: res.evals, ms: res.ms,
+        moved: ev.moved, movedIds, maxDisp: Math.round(ev.maxDisp), totalDisp: Math.round(ev.totalDisp), growth: Math.round(ev.growth),
+        conflicts: this.findConflicts().length };
+    }
+
     addChild(parentId, data) {
       const parent = this.nodes.get(parentId);
       if (!parent) throw new Error('unknown parent ' + parentId);
       this.recompute();
+      if (this.solver === 'repair') return this._addChildRepair(parent, data);
       const ctx = { base: this._snapshot(), baseB: this.bounds() };
       const node = this._newNode(parentId, data);
       parent.children.push(node.id);
@@ -779,6 +884,8 @@
       return t;
     }
   }
+
+  PlantTree.defaultSolver = null; // 테스트/벤치에서 기본 solver 를 바꿀 때 사용 ('legacy' | 'repair')
 
   return { PlantTree, wrapText, fitText, makeApproxMeasure };
 });

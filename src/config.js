@@ -9,13 +9,16 @@
   'use strict';
 
   return Object.freeze({
-    // ── 노드 박스 ─────────────────────────────────────────────
-    NODE_WIDTH: 140,          // 고정 폭 (패딩 포함)
+    // ── 노드 박스 / 타이포그래피 (측정과 SVG 렌더링이 모두 이 값만 읽는다) ──
+    NODE_WIDTH: 140,          // fixed 모드: 모든 노드의 고정 폭 / measured 모드: 최대 폭 (패딩 포함)
+    NODE_MODE: 'fixed',       // 'fixed' | 'measured'  (브라우저에서는 ?nodeSize= 로 덮어씀)
     NODE_PAD: 4,              // 상하좌우 패딩
+    FONT_FAMILY: 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif',
     FONT_SIZE: 13,
+    FONT_WEIGHT: 400,         // 일반 노드
+    SEED_FONT_WEIGHT: 700,    // SEED(루트) — 폭 측정도 이 굵기로 한다
     LINE_HEIGHT: 17,
-    NAME_FONT_SIZE: 10,
-    NAME_LINE_HEIGHT: 13,
+    TEXT_ALIGN: 'center',     // 렌더링 전용 (줄은 레이아웃에서 이미 나뉘어 있다)
     SEED_TEXT: 'SEED',
 
     // ── 간격 규칙 ─────────────────────────────────────────────
@@ -49,6 +52,31 @@
       newNode: 1,     // 새 노드가 이상적 슬롯에서 벗어난 정도
       growth: 0.1,    // 캔버스 확장량(폭+높이)
       flat: 25,       // 밀어낸 뒤 납작해진 가지 수 (soft 규칙)
+    },
+
+    // ── 새 insertion solver (2D displacement repair) ──────────────
+    // 'repair': S1 = S0 + Δ 를 만족하는 최소 이동 feasible 해를 탐색 (기본). 못 찾으면 unresolved(원상 유지, atomic)
+    // 'legacy': 기존 free → push → slab → far → globalRelayout (벤치/디버그 비교용으로만 남김)
+    INSERT_SOLVER: 'repair',
+    REPAIR: {
+      T_GOOD: 148,              // 기존 노드 최대 이동이 이 값 이하이면 더 넓은 단계로 확장하지 않는다 (= 박스 한 칸 폭)
+      CAP: 32,                  // 충돌 하나당 후보 수 상한
+      MAX_UNIT_OPS: 4,          // 한 unit 을 한 탐색 경로에서 움직일 수 있는 횟수 (2 는 부족, 6 이상은 오히려 덜 풀림 — 실험)
+      MAX_LEVEL_EXISTING: 16,   // 기존 노드가 repair 로 올라갈 수 있는 최대 level (새 노드는 MAX_LEVEL envelope)
+      SHARES: [0.25, 0.5, 0.75],// 한 충돌을 두 unit 이 나눠 해결할 때의 분담 비율
+      SHRINK_PASSES: 3,
+      ENVELOPE_SCALE: 1,        // 새 노드 envelope 배율 (reach 와 최대 level 에 같이 적용). 비교 실험: 1 / 0.75 / 0.5
+      RUN_SIZES: 'diverse',     // 형제 run 크기: 'diverse' (작은/중간/큰/전체) | 'basic' (2 와 전체)
+      DIAGNOSE: false,          // unresolved 일 때 envelope 밖 배치 가능 여부 등 진단 정보를 결과에 첨부 (벤치용)
+      ANCESTOR_DEPTH: 3,        // D 단계에서 시험하는 조상 unit 깊이 (E 는 stage 설정값)
+      // 영향 범위 단계 (A 는 새 노드만: critical-position 스캔). beam/depth/budget 은 평가 횟수 기준(시간 아님)
+      STAGES: {
+        B: { beam: 6, depth: 12, budget: 300, picks: 1, kinds: ['node', 'share'] },
+        C: { beam: 6, depth: 25, budget: 1000, picks: 1, kinds: ['node', 'share', 'translate'] },
+        D: { beam: 8, depth: 30, budget: 2000, picks: 2, kinds: ['node', 'share', 'translate', 'run', 'ancestor'] },
+        E: { beam: 16, depth: 50, budget: 12000, picks: 3, kinds: ['node', 'share', 'translate', 'run', 'ancestor'], all: true, ancestorDepth: 8, longShifts: true,
+             prep: { units: 6, cap: 24, budget: 500, total: 6000, keep: 2, from: 'stuck' } },   // 1-step preparatory displacement (E 단계 전용)
+      },
     },
 
     // ── 캔버스 ────────────────────────────────────────────────

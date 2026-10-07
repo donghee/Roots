@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>plant-tree bench (canvas 실측)</title>
+<body style="font:12px monospace"><pre id="out">running…</pre>
+<script src="../src/config.js"></script>
+<script src="../src/layout.js"></script>
+<script src="bench-core.js"></script>
+<script>
+  // app.js 와 동일한 측정 함수(config.js 의 타이포그래피)
+  const CFG = window.PlantTreeConfig, ctx = document.createElement('canvas').getContext('2d');
+  const measure = (s, weight) => { ctx.font = `${weight || CFG.FONT_WEIGHT} ${CFG.FONT_SIZE}px ${CFG.FONT_FAMILY}`; return ctx.measureText(s).width; };
+  const q = new URLSearchParams(location.search).get('only');
+  const rows = PlantTreeBench.runAll(window.PlantTreeLayout.PlantTree, { measure }, q ? (sc) => sc.id.includes(q) : null);
+  document.getElementById('out').textContent = PlantTreeBench.table(rows) + '\n\nstrategy mix:\n' +
+    rows.map((r) => r.scenario.padEnd(22) + r.mode.padEnd(9) + JSON.stringify(r.strat)).join('\n');
+  document.title = 'done';
+</script>

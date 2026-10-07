@@ -9,7 +9,7 @@
     --bg: #fbfaf6; --ink: #1d1d1b; --muted: #77746b; --line: #1d1d1b;
     --box: #ffffff; --seed: #d6402b; --target: #2a6fdb; --moved: #f08a00; --new: #2f9e5b;
     --panel: #f1efe8; --panel-line: #d9d5c8;
-    --font: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    /* --font 는 config.js 의 FONT_FAMILY 에서 app.js 가 주입한다 (여기에 쓰지 않음) */
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #171715; --ink: #ecebe5; --muted: #98958a; --line: #ecebe5; --box: #22221f;
@@ -43,15 +43,16 @@
   #tree { flex: none; margin: auto auto 0 auto; display: block; }
   .branch { fill: none; stroke: var(--line); stroke-width: 1.6; stroke-linecap: round; }
   .node { cursor: pointer; }
-  .node rect { fill: var(--box); stroke: var(--line); stroke-width: 1.5; }
-  .node.seed rect { stroke: var(--seed); stroke-width: 2.2; }
-  .node:hover rect { stroke: var(--target); }
-  .node.target rect { stroke: var(--target); stroke-width: 2.6; }
-  .node.moved rect { fill: color-mix(in srgb, var(--moved) 22%, var(--box)); stroke: var(--moved); }
-  .node.fresh rect { fill: color-mix(in srgb, var(--new) 20%, var(--box)); stroke: var(--new); }
-  .node text { fill: var(--ink); font-size: 13px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
-  .node text.name { font-size: 10px; fill: var(--muted); }
-  .node.seed text.t { fill: var(--seed); font-weight: 700; }
+  /* 노드 박스는 화면에 그리지 않는다: 투명 hit area 만 있고, 상태(선택/이동/신규)는 글자 색으로만 표시 */
+  .node rect.hit { fill: transparent; stroke: none; }
+  .node rect.hit.dbg { stroke: #888; stroke-width: 1; stroke-dasharray: 3 2; }
+  .node text { fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+  .node.seed text.t { fill: var(--seed); }
+  .node:hover text.t { fill: var(--target); }
+  .node.target text.t { fill: var(--target); text-decoration: underline; }
+  .node.moved text.t { fill: var(--moved); }
+  .node.fresh text.t { fill: var(--new); }
+  #mode-link, #solver-link { color: var(--target); font-size: 12px; }
   #ground { stroke: var(--line); stroke-width: 1; opacity: .35; }
   dialog { border: 1px solid var(--panel-line); border-radius: 10px; padding: 16px 18px; width: min(420px, 92vw);
            background: var(--bg); color: var(--ink); box-shadow: 0 10px 40px #0004; }
@@ -115,6 +116,15 @@
   <div class="row" style="margin-top:8px">
     <label><input type="checkbox" id="hl" checked> 이동한 노드 강조(주황) / 새 노드(초록)</label>
   </div>
+  <div class="row" style="margin-top:6px">
+    <label><input type="checkbox" id="dbg"> 디버그: 측정 박스 표시</label>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <a id="mode-link"></a>
+  </div>
+  <div class="row" style="margin-top:2px">
+    <a id="solver-link"></a>
+  </div>
   <div class="row" style="margin-top:8px">
     <button data-act="export">JSON 복사</button>
     <button data-act="import">JSON 불러오기</button>
@@ -148,6 +158,7 @@
 </dialog>
 
 <script src="src/config.js"></script>
+<script src="src/repair.js"></script>
 <script src="src/layout.js"></script>
 <script src="src/app.js"></script>
 </body>

@@ -11,12 +11,41 @@ open index.html            # 또는 python3 -m http.server 후 접속
 node test/layout.test.js   # 레이아웃 엔진 테스트 (DOM 불필요)
 ```
 
+## 노드 크기 모드 (실험)
+
+`index.html?nodeSize=fixed` (기존: 모든 박스 140px) / `?nodeSize=measured` (기본: 실측 폭 ≤ 140px).
+타이포그래피(폰트/굵기/크기/줄간격/패딩)는 `config.js` 가 유일한 원본이며 canvas 측정과 SVG 렌더링이 같은 값을 쓴다.
+박스는 화면에 그리지 않고(투명 hit area), 이름은 표시하지 않는다(데이터로만 보존). 디버그 체크박스로 측정 박스를 볼 수 있다.
+`node test/measured.test.js`, `node test/bench.node.js`, `test/bench.html`(실측 폭) 참고.
+
+## Insertion solver (2D displacement repair, 기본)
+
+새 문장은 기존 배열을 다시 만들지 않고 `S1 = S0 + Δ` 로 들어간다 (`src/repair.js`, 설정은 `config.js` 의 `REPAIR`).
+- SEED 는 절대 움직이지 않는다. hard: 박스 겹침 0, 가지-박스 관통 0, 모든 child 는 parent 보다 위(level ≥ 1), 새 노드는 normal envelope(level 1..`MAX_LEVEL`, |dx| ≤ reach) 안.
+  `MIN_RISE_RATIO` 는 soft(마지막 비교 항목)이다.
+- 비용(사전식): 기존 노드 max 이동 → RMS(Σd²) → 총 이동 → 새 노드 ideal 이탈 → 가지 길이 증가 → bounds 증가 → 납작한 가지 수. 이동 노드 수는 비용에 없다.
+- 단계: A 새 노드만(critical-position 스캔) → B 직접 충돌 unit → C 충돌 연결 영역 → D 형제 run·조상 → E SEED 외 전부. 모든 단계가 conflict-driven beam 탐색이며 후보는 좌/우/level ±1/이동+level/이동 분담/형제 run/조상 이동.
+- 못 찾으면 `unresolved` — S0 그대로, 노드·id 카운터·Δ 없음(atomic). 전체 재배치로 넘어가지 않는다.
+- `solver: 'legacy'` (또는 `?solver=legacy`)는 기존 free→push→slab→far→globalRelayout 경로로, 벤치/디버그 비교용으로만 남아 있다 (SEED 가 slab 에서 움직일 수 있음).
+- 탐색 옵션(`REPAIR`): `MAX_UNIT_OPS: 4`(고정 — 2→4 에서 큰 개선, 6 이상은 이득 없음), `RUN_SIZES`(형제 run: 작은/중간/큰/전체), `STAGES.E.prep`(E 단계 1-step preparatory displacement),
+  `ENVELOPE_SCALE`(새 노드 envelope 배율, 비교 실험용 기본 1), `DIAGNOSE`(unresolved 진단). 단계 설정은 필드 단위로 병합된다.
+- 알려진 한계: 삽입이 누적될수록 unresolved 비율이 오른다(60회까지 1~2%, 120~150회 구간 13~18%). **문장 편집(`editNode`)은 아직 legacy 경로이므로 편집 시 전역 재배치(`_globalRelayout`)가 다시 일어날 수 있다** (addChild solver 가 안정된 뒤 같은 Δ repair 로 통일 예정).
+
+```bash
+node test/repair.test.js                 # 새 solver 불변식 (SEED 불변, atomic, 구조 제약, 결정성 …)
+SOLVER=legacy node test/layout.test.js   # legacy 전용 가정까지 포함한 기존 테스트
+node test/repair-accum.node.js --classify=30   # 12×150 누적: 구간별 unresolved/latency + 원인 분류
+node test/repair-envelope.node.js        # 새 노드 envelope 1 / 0.75 / 0.5 비교
+node test/repair-bench.node.js           # 일반 24×60 + 문제 상태 재시험, repair vs legacy (옵션: --quick --mode=fixed --config='{...}')
+```
+
 ## 구조
 
 | 파일 | 역할 |
 |---|---|
 | `src/config.js` | **모든 상수** (여기만 고치면 됨) |
-| `src/layout.js` | 레이아웃 엔진. DOM 비의존, node 에서도 실행/테스트 가능 |
+| `src/layout.js` | 레이아웃 엔진(legacy 경로 포함). DOM 비의존, node 에서도 실행/테스트 가능 |
+| `src/repair.js` | 새 insertion solver: 최소 이동 2D displacement repair (S1 = S0 + Δ) |
 | `src/app.js` | SVG 렌더링, 편집 모달, 테스트 시나리오 버튼 |
 | `test/layout.test.js` | 엔진 테스트 (겹침 0, 40px 배수, 삭제 시 이동 없음, 결정성 …) |
 

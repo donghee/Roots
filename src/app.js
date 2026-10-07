@@ -5,31 +5,56 @@
   const $ = (s) => document.querySelector(s);
   const svg = $('#tree'), viewport = $('#viewport'), dlg = $('#editor');
 
-  // ── 텍스트 측정(레이아웃의 줄바꿈 계산에 사용) ─────────────────
+  // ── 노드 크기 모드: ?nodeSize=fixed | measured (기본 measured) ──
+  const qp = new URLSearchParams(location.search).get('nodeSize');
+  const NODE_MODE = qp === 'fixed' || qp === 'measured' ? qp : 'measured';
+  const qs = new URLSearchParams(location.search).get('solver');
+  const SOLVER = qs === 'legacy' || qs === 'repair' ? qs : CFG.INSERT_SOLVER;   // legacy 는 benchmark/debug 비교용
+  const STORAGE_KEY = CFG.STORAGE_KEY + ':' + NODE_MODE + (SOLVER === 'legacy' ? ':legacy' : ''); // 좌표가 다르므로 저장소를 분리
+  { const other = NODE_MODE === 'fixed' ? 'measured' : 'fixed', a = $('#mode-link');
+    a.href = `?nodeSize=${other}&solver=${SOLVER}`; a.textContent = `현재: ${NODE_MODE} → ${other} 모드로 전환`;
+    const o2 = SOLVER === 'legacy' ? 'repair' : 'legacy', b = $('#solver-link');
+    b.href = `?nodeSize=${NODE_MODE}&solver=${o2}`; b.textContent = `solver: ${SOLVER} → ${o2} (비교용)`; }
+
+  // ── 타이포그래피: config.js 가 유일한 원본. 측정(canvas)과 렌더링(SVG)이 같은 값을 쓴다 ──
+  document.documentElement.style.setProperty('--font', CFG.FONT_FAMILY);
+  svg.style.fontFamily = CFG.FONT_FAMILY;
+  svg.style.fontSize = CFG.FONT_SIZE + 'px';
+
   const ctx = document.createElement('canvas').getContext('2d');
-  ctx.font = CFG.FONT_SIZE + 'px ' + getComputedStyle(document.body).fontFamily;
-  const measure = (s) => ctx.measureText(s).width;
+  const widthCache = new Map();
+  const measure = (s, weight) => {
+    const wt = weight || CFG.FONT_WEIGHT, key = wt + '|' + s;
+    let w = widthCache.get(key);
+    if (w === undefined) {
+      ctx.font = `${wt} ${CFG.FONT_SIZE}px ${CFG.FONT_FAMILY}`;
+      w = ctx.measureText(s).width;
+      widthCache.set(key, w);
+    }
+    return w;
+  };
+  const newTree = () => new PlantTree({ measure, nodeMode: NODE_MODE, solver: SOLVER });
 
   // ── 상태 ──────────────────────────────────────────────────────
-  let tree = load() || new PlantTree({ measure });
+  let tree = load() || newTree();
   let targetId = tree.roots[0];
   let lastReport = null, movedIds = new Set(), freshIds = new Set(), lastAdded = [];
   let prevCanvas = null;
 
   function load() {
     try {
-      const raw = localStorage.getItem(CFG.STORAGE_KEY);
-      return raw ? PlantTree.fromJSON(JSON.parse(raw), { measure }) : null;
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? PlantTree.fromJSON(JSON.parse(raw), { measure, nodeMode: NODE_MODE, solver: SOLVER }) : null;
     } catch (e) { return null; }
   }
-  function save() { try { localStorage.setItem(CFG.STORAGE_KEY, JSON.stringify(tree.toJSON())); } catch (e) { /* ignore */ } }
+  function save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(tree.toJSON())); } catch (e) { /* ignore */ } }
 
   // ── 렌더링 ────────────────────────────────────────────────────
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   function render() {
     tree.recompute();
-    const W = CFG.NODE_WIDTH, M = CFG.CANVAS_MARGIN;
+    const M = CFG.CANVAS_MARGIN, dbg = $('#dbg').checked;
     const b = tree.bounds();
     const width = Math.ceil(b.maxX - b.minX + 2 * M), height = Math.ceil(b.maxY + 2 * M);
     const ox = M - b.minX;                 // data x → screen x
@@ -45,12 +70,12 @@
     for (const n of tree.order) {
       const cls = ['node', n.parentId ? '' : 'seed', n.id === targetId ? 'target' : '',
         hl && movedIds.has(n.id) ? 'moved' : '', hl && freshIds.has(n.id) ? 'fresh' : ''].filter(Boolean).join(' ');
-      let g = `<g class="${cls}" data-id="${n.id}" transform="translate(${X(n.x - W / 2)},${Y(n.top)})">` +
-        `<rect width="${W}" height="${n.h}" rx="2"/>`;
+      // 박스(border/fill)는 그리지 않는다. 투명한 hit area 만 실측 박스 크기로 둔다. 이름(name)은 표시하지 않는다.
+      let g = `<g class="${cls}" data-id="${n.id}" transform="translate(${X(n.x - n.w / 2)},${Y(n.top)})">` +
+        `<rect class="hit${dbg ? ' dbg' : ''}" width="${n.w}" height="${n.h}"/>`;
       n.lines.forEach((ln, i) => {
-        g += `<text class="t" x="${W / 2}" y="${CFG.NODE_PAD + CFG.LINE_HEIGHT * (i + 0.5)}">${esc(ln)}</text>`;
+        g += `<text class="t" font-weight="${n.fontWeight}" x="${n.w / 2}" y="${CFG.NODE_PAD + CFG.LINE_HEIGHT * (i + 0.5)}">${esc(ln)}</text>`;
       });
-      if (n.nameText) g += `<text class="name" x="${W / 2}" y="${CFG.NODE_PAD + CFG.LINE_HEIGHT * n.lines.length + CFG.NAME_LINE_HEIGHT / 2}">${esc(n.nameText)}</text>`;
       out += g + '</g>';
     }
     svg.setAttribute('width', width); svg.setAttribute('height', height);
@@ -73,13 +98,15 @@
     const r = lastReport;
     const lines = [];
     if (r) {
-      lines.push(`전략        ${r.strategy}`);
+      lines.push(`전략        ${r.strategy}${r.stage ? ` (단계 ${r.stage}, 평가 ${r.evals}회, ${Math.round(r.ms)}ms)` : ''}`);
+      if (r.unresolvedCount) lines.push(`⚠ unresolved ${r.unresolvedCount}건 — 배치 변경 없음(atomic)`);
       lines.push(`이동 노드   ${r.moved}개`);
       lines.push(`최대/총 이동 ${r.maxDisp}px / ${r.totalDisp}px`);
       lines.push(`캔버스 확장 ${r.growth}px`);
       if (r.batch) lines.push(`(배치 ${r.batch}회 합계)`);
     } else lines.push('아직 동작 없음');
     lines.push('');
+    lines.push(`모드 ${NODE_MODE} · solver ${SOLVER}`);
     lines.push(`노드 ${tree.nodes.size}개 · 캔버스 ${width}×${height}`);
     lines.push(`겹침/가지관통 ${conflicts === 0 ? '<span class="ok">0 ✓</span>' : '<span class="bad">' + conflicts + ' ✗</span>'}`);
     $('#stats').innerHTML = lines.map((l) => (l.startsWith('겹침') ? l : esc(l).replace(/&lt;/g, '<'))).join('\n');
@@ -125,10 +152,11 @@
     for (let i = 0; i < n; i++) {
       if (!tree.nodes.has(parentId)) break;
       const r = tree.addChild(parentId, { text: sample(), name: '' });
+      if (r.unresolved) { agg.unresolvedCount = (agg.unresolvedCount || 0) + 1; strategies.push('unresolved'); break; }   // atomic: 변경 없음
       ids.push(r.node.id); lastAdded.push(r.node.id);
       strategies.push(r.strategy);
       agg.moved += r.moved; agg.maxDisp = Math.max(agg.maxDisp, r.maxDisp);
-      agg.totalDisp += r.totalDisp; agg.growth += r.growth;
+      agg.totalDisp += r.totalDisp; agg.growth += r.growth; agg.stage = r.stage; agg.evals = (agg.evals || 0) + (r.evals || 0); agg.ms = (agg.ms || 0) + (r.ms || 0);
       r.movedIds.forEach((id) => { if (!agg.movedIds.includes(id)) agg.movedIds.push(id); });
     }
     agg.strategy = [...new Set(strategies)].join(', ');
@@ -141,7 +169,7 @@
     return inner.length ? pick(inner) : pick(tree.order.filter((n) => n.parentId)) || tree.order[0];
   }
   function pickTightNode() {
-    const slot = CFG.NODE_WIDTH + CFG.BOX_CLEARANCE;
+    const slot = CFG.NODE_WIDTH + CFG.BOX_CLEARANCE; // 근접도 판정용 대략 값
     let best = [], score = -1;
     for (const n of tree.order) {
       let c = 0;
@@ -152,7 +180,7 @@
   }
 
   function demoDense() {
-    tree = new PlantTree({ measure });
+    tree = newTree();
     lastAdded = [];
     const seedId = tree.roots[0];
     const mk = (pid, text) => tree.addChild(pid, { text, name: '' }).node;
@@ -196,7 +224,11 @@
     const mode = dlg.querySelector('input[name=mode]:checked').value;
     dlg.close();
     if (mode === 'edit') { const r = tree.editNode(editing, { text, name }); commit(r, []); }
-    else { const r = tree.addChild(editing, { text, name }); lastAdded.push(r.node.id); commit(r, [r.node.id]); }
+    else {
+      const r = tree.addChild(editing, { text, name });
+      if (r.unresolved) { alert('이 위치에는 문장을 추가할 공간을 만들지 못했습니다. 배치는 바뀌지 않았습니다. (unresolved)'); lastReport = Object.assign({}, r, { unresolvedCount: 1 }); renderPanel(+svg.getAttribute('width'), +svg.getAttribute('height')); return; }
+      lastAdded.push(r.node.id); commit(r, [r.node.id]);
+    }
   }
   $('#ed-delete').onclick = () => {
     const n = tree.nodes.get(editing); if (!n) return;
@@ -223,6 +255,7 @@
   // ── 패널 버튼 ────────────────────────────────────────────────
   if (!CFG.SHOW_DELETE_BUTTON) document.querySelectorAll('[data-act=undo-add],[data-act=delete-target]').forEach((b) => (b.hidden = true));
   $('#hl').addEventListener('change', render);
+  $('#dbg').addEventListener('change', render);
   $('#panel').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-act]'); if (!btn) return;
     const n = +btn.dataset.n || 1;
@@ -248,6 +281,7 @@
           const inner = tree.order.filter((x) => x.children.length).map((x) => x.id);
           const pid = inner.length && Math.random() < 0.6 ? pick(inner) : pick(ids);
           const r = tree.addChild(pid, { text: sample(), name: '' });
+          if (r.unresolved) { agg.unresolvedCount = (agg.unresolvedCount || 0) + 1; continue; }   // atomic: 변경 없음
           lastAdded.push(r.node.id);
           const k = r.strategy.split('/')[0]; strategies[k] = (strategies[k] || 0) + 1;
           agg.moved += r.moved; agg.maxDisp = Math.max(agg.maxDisp, r.maxDisp); agg.totalDisp += r.totalDisp; agg.growth += r.growth;
@@ -258,7 +292,7 @@
       }
       case 'reset':
         if (!confirm('모든 노드를 지우고 SEED 1개로 초기화할까요?')) break;
-        tree = new PlantTree({ measure }); targetId = tree.roots[0]; lastAdded = []; prevCanvas = null;
+        tree = newTree(); targetId = tree.roots[0]; lastAdded = []; prevCanvas = null;
         commit(null, []); scrollToSeed(); break;
       case 'export': {
         const json = JSON.stringify(tree.toJSON());
@@ -268,7 +302,7 @@
       }
       case 'import': {
         const raw = prompt('JSON 붙여넣기'); if (!raw) break;
-        try { tree = PlantTree.fromJSON(JSON.parse(raw), { measure }); targetId = tree.roots[0]; lastAdded = []; prevCanvas = null; commit(null, []); scrollToSeed(); }
+        try { tree = PlantTree.fromJSON(JSON.parse(raw), { measure, nodeMode: NODE_MODE, solver: SOLVER }); targetId = tree.roots[0]; lastAdded = []; prevCanvas = null; commit(null, []); scrollToSeed(); }
         catch (err) { alert('불러오기 실패: ' + err.message); }
         break;
       }
@@ -277,7 +311,7 @@
   });
 
   // 외부(테스트/콘솔)에서 접근 가능하게
-  window.plantTreeLab = { get tree() { return tree; }, render, addMany, demoDense };
+  window.plantTreeLab = { nodeMode: NODE_MODE, solver: SOLVER, get tree() { return tree; }, render, addMany, demoDense };
 
   render();
   scrollToSeed();

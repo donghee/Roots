@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>plant-tree repair bench (canvas 실측, measured 모드)</title>
+<body style="font:12px monospace"><pre id="out">running…</pre>
+<script src="../src/config.js"></script>
+<script src="../src/repair.js"></script>
+<script src="../src/layout.js"></script>
+<script src="bench-core.js"></script>
+<script src="repair-bench-core.js"></script>
+<script>
+  // app.js 와 같은 측정 함수 (config.js 의 타이포그래피)
+  const CFG = window.PlantTreeConfig, ctx = document.createElement('canvas').getContext('2d');
+  const measure = (s, weight) => { ctx.font = `${weight || CFG.FONT_WEIGHT} ${CFG.FONT_SIZE}px ${CFG.FONT_FAMILY}`; return ctx.measureText(s).width; };
+  const RB = window.PlantTreeRepairBench, PlantTree = window.PlantTreeLayout.PlantTree;
+  const q = new URLSearchParams(location.search), mode = q.get('mode') || 'measured', seeds = +(q.get('seeds') || 24);
+  const out = [];
+  const states = [];
+  const legacy = RB.runGeneral(PlantTree, { mode, solver: 'legacy', seeds, measure, capture: states });
+  const repair = RB.runGeneral(PlantTree, { mode, solver: 'repair', seeds, measure });
+  out.push(`mode=${mode} (real canvas measure) — [1] general ${seeds} seeds × 60`, RB.fmtRow('repair', RB.summarize(repair)), RB.fmtRow('legacy', RB.summarize(legacy)));
+  const pr = RB.runProblemStates(PlantTree, states, { mode, solver: 'repair', measure }), pl = RB.runProblemStates(PlantTree, states, { mode, solver: 'legacy', measure });
+  out.push(`\n[2] problem states (${states.length})`, RB.fmtRow('repair', RB.summarize(pr)), RB.fmtRow('legacy', RB.summarize(pl)));
+  document.getElementById('out').textContent = out.join('\n');
+  document.title = 'done';
+</script>
