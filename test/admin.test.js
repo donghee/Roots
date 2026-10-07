@@ -200,7 +200,7 @@ test('렌더 정책: text / branch 표시는 독립 설정, collision 과 무관
 test('app: 편집창 취소는 tree 를 건드리지 않고, "추가 취소" 는 이미 commit/저장된 node 의 soft delete', () => {
   const app = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8');
   assert.ok(/\$\('#ed-cancel'\)\.onclick = \(\) => dlg\.close\(\);/.test(app), 'draft 취소 = 다이얼로그만 닫음 (addChild 호출 없음)');
-  assert.ok(/lastAdded\.push\(r\.node\.id\); commit\(r, \[r\.node\.id\]\)/.test(app), 'lastAdded 는 commit(저장) 된 node 만 담는다');
+  assert.ok(/lastAdded\.push\(r\.node\.id\); commit\(r, \[r\.node\.id\](, from)?\)/.test(app), 'lastAdded 는 commit(저장) 된 node 만 담는다');
 });
 
 console.log(passed + ' passed' + (process.exitCode ? ' (some FAILED)' : ''));

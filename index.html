@@ -9,11 +9,14 @@
     --bg: #fbfaf6; --ink: #1d1d1b; --muted: #77746b; --line: #1d1d1b;
     --box: #ffffff; --seed: #d6402b; --target: #2a6fdb; --moved: #f08a00; --new: #2f9e5b;
     --panel: #f1efe8; --panel-line: #d9d5c8;
+    /* 클릭 가능한 요소의 손가락 커서 (직접 만든 SVG 48×48, hotspot = 검지 끝 18,3). 텍스트 입력과 disabled 요소에는 쓰지 않는다 */
+    --cursor-finger: url("assets/cursor-finger.svg") 18 3, pointer;
+    --canvas-bg: #ffffff; --ui-ink: #000000;   /* TREE 영역은 순백 배경, 로고/아이콘은 검정 */
     /* --font 는 config.js 의 FONT_FAMILY 에서 app.js 가 주입한다 (여기에 쓰지 않음) */
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #171715; --ink: #ecebe5; --muted: #98958a; --line: #ecebe5; --box: #22221f;
-            --panel: #1f1f1c; --panel-line: #34332e; }
+            --panel: #1f1f1c; --panel-line: #34332e; --canvas-bg: var(--bg); --ui-ink: var(--ink); }
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
@@ -25,36 +28,49 @@
   #panel h2 { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 16px 0 6px; }
   .row { display: flex; flex-wrap: wrap; gap: 6px; }
   button { font: inherit; padding: 5px 9px; border: 1px solid var(--panel-line); border-radius: 6px; background: var(--bg);
-           color: var(--ink); cursor: pointer; }
+           color: var(--ink); }
+  button:not(:disabled), a[href], .seg label, .seg input, label:has(> input[type=checkbox]) { cursor: var(--cursor-finger); }
   button:hover { border-color: var(--target); }
   button.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
   button.danger { color: #c0392b; border-color: #c0392b55; }
   #target-info { padding: 6px 8px; border: 1px dashed var(--panel-line); border-radius: 6px; margin-bottom: 6px; word-break: break-all; }
   .seg { display: inline-flex; border: 1px solid var(--panel-line); border-radius: 6px; overflow: hidden; }
-  .seg label { padding: 4px 9px; cursor: pointer; background: var(--bg); position: relative; }
-  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .seg label { padding: 4px 9px; background: var(--bg); position: relative; }
+  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; }
   .seg label:focus-within { outline: 2px solid var(--target); outline-offset: -2px; }
   .seg input:checked + span { font-weight: 700; text-decoration: underline; }
   #stats { font: 12px/1.55 ui-monospace, Menlo, Consolas, monospace; background: var(--bg); border: 1px solid var(--panel-line);
            border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; }
   #stats .ok { color: var(--new); font-weight: 700; } #stats .bad { color: #c0392b; font-weight: 700; }
-  #viewport { flex: 1; height: 100%; overflow: auto; display: flex; background:
-      radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 0) 0 0 / 40px 40px, var(--bg); }
+  /* #stage: TREE 스크롤 영역(#viewport) + 그 위에 고정된 UI overlay(로고, 서버 indicator). overlay 는 world 좌표/스크롤과 무관하다 */
+  #stage { flex: 1; min-width: 0; height: 100%; position: relative; }
+  #viewport { width: 100%; height: 100%; overflow: auto; display: flex; background: var(--canvas-bg); }
+  #logo { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none; user-select: none;
+          font: 600 22px/1.2 var(--font); color: var(--ui-ink); letter-spacing: .02em; white-space: nowrap; }
+  #server-indicator { position: absolute; top: 20px; right: 28px; z-index: 2; width: 40px; height: 40px; color: var(--ui-ink); pointer-events: none; }
+  #server-indicator svg { display: block; width: 100%; height: 100%; }
+  #groundArea .dot, #groundDots .dot { fill: var(--line); }
   #tree { flex: none; margin: auto auto 0 auto; display: block; }
-  .branch { fill: none; stroke: var(--line); stroke-width: 1.6; stroke-linecap: round; }
+  .branch { fill: none; stroke: var(--line); stroke-width: var(--branch-w, 1); stroke-linecap: round; }   /* 굵기는 config BRANCH_STROKE_WIDTH */
+  .seed-icon { fill: var(--seed); stroke: none; }
+  .node.seed.target .seed-icon { fill: var(--target); }
+  .node.seed text.t { text-decoration: none; }
   .branch.deleted { /* soft-deleted 흔적: 기본은 일반 가지와 같게 표시 (SHOW_DELETED_BRANCH). 흐리게 하려면 여기서 */ }
-  .node { cursor: pointer; }
+  /* 손가락 커서: macOS 기본 pointing-hand(30×32) 이미지를 2배(60×64)로 쓴다. 문장 위, 빈 화면 위, 드래그 중 모두 동일. hotspot = 집게손가락 끝 (13,8)×2 */
+  #viewport { cursor: grab; } #viewport:active { cursor: grabbing; }   /* 빈 화면: 드래그로 이동 (누르고 있는 동안 grabbing) */
+  .node { cursor: var(--cursor-finger); }                               /* 문장 / SEED: 클릭 → 문장 쓰기 */
+  #viewport { user-select: none; -webkit-user-select: none; }
   /* 노드 박스는 화면에 그리지 않는다: 투명 hit area 만 있고, 상태(선택/이동/신규)는 글자 색으로만 표시 */
   .node rect.hit { fill: transparent; stroke: none; }
   .node rect.hit.dbg { stroke: #888; stroke-width: 1; stroke-dasharray: 3 2; }
   .node text { fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .node.seed text.t { fill: var(--seed); }
-  .node:hover text.t { fill: var(--target); }
-  .node.target text.t { fill: var(--target); text-decoration: underline; }
+  .node:hover text.t { fill: var(--target); }   /* hover: 문장 색만 바뀐다 (형광펜/밑줄 없음) */
+  .node.target text.t { fill: var(--target); }   /* 선택: 색만 (밑줄 없음) */
   .node.moved text.t { fill: var(--moved); }
   .node.fresh text.t { fill: var(--new); }
-  #mode-link, #solver-link { color: var(--target); font-size: 12px; }
-  #ground { stroke: var(--line); stroke-width: 1; opacity: .35; }
+  #mode-link, #solver-link, #font-link { color: var(--target); font-size: 12px; }
+  #ground { stroke: var(--line); stroke-width: var(--ground-w, 1); }   /* 불투명도는 branch 와 동일(1) */
   dialog { border: 1px solid var(--panel-line); border-radius: 10px; padding: 16px 18px; width: min(420px, 92vw);
            background: var(--bg); color: var(--ink); box-shadow: 0 10px 40px #0004; }
   dialog::backdrop { background: #0006; }
@@ -68,7 +84,8 @@
   .actions .spacer { flex: 1; }
   @media (max-width: 760px) {
     body { flex-direction: column; } #panel { width: 100%; height: auto; max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--panel-line); }
-    #viewport { height: auto; flex: 1; min-height: 0; }
+    #stage { height: auto; flex: 1; min-height: 0; }
+    #viewport { height: 100%; }
   }
 </style>
 </head>
@@ -126,6 +143,9 @@
   <div class="row" style="margin-top:2px">
     <a id="solver-link"></a>
   </div>
+  <div class="row" style="margin-top:2px">
+    <a id="font-link"></a>
+  </div>
   <div class="row" style="margin-top:8px">
     <button data-act="export">JSON 복사</button>
     <button data-act="import">JSON 불러오기</button>
@@ -133,7 +153,11 @@
   </div>
 </aside>
 
-<main id="viewport"><svg id="tree" xmlns="http://www.w3.org/2000/svg"></svg></main>
+<div id="stage">
+  <main id="viewport"><svg id="tree" xmlns="http://www.w3.org/2000/svg"></svg></main>
+  <div id="logo">침입의 글쓰기</div>
+  <div id="server-indicator" aria-label="서버 사용량" role="img"></div>
+</div>
 
 <dialog id="editor">
   <form method="dialog" id="editor-form">
@@ -161,6 +185,7 @@
 <script src="src/config.js"></script>
 <script src="src/repair.js"></script>
 <script src="src/layout.js"></script>
+<script src="src/viewport.js"></script>
 <script src="src/app.js"></script>
 </body>
 </html>

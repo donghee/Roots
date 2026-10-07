@@ -13,11 +13,17 @@
     NODE_WIDTH: 140,          // fixed 모드: 모든 노드의 고정 폭 / measured 모드: 최대 폭 (패딩 포함)
     NODE_MODE: 'fixed',       // 'fixed' | 'measured'  (브라우저에서는 ?nodeSize= 로 덮어씀)
     NODE_PAD: 4,              // 상하좌우 패딩
-    FONT_FAMILY: 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif',
+    // 문장 node(TREE 안의 text) 전용 font stack. 측정(canvas)과 렌더링(SVG)이 항상 같은 값을 읽는다. ?font=myungjo|sans 로 비교.
+    NODE_FONT: 'myungjo',
+    NODE_FONT_STACKS: {
+      myungjo: 'AppleMyungjo, "Noto Serif KR", "Nanum Myeongjo", serif',
+      sans: 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif',
+    },
+    FONT_FAMILY: 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif',   // UI(패널/로고) 전용. 문장 node 는 NODE_FONT_STACKS
     FONT_SIZE: 13,
     FONT_WEIGHT: 400,         // 일반 노드
     SEED_FONT_WEIGHT: 700,    // SEED(루트) — 폭 측정도 이 굵기로 한다
-    LINE_HEIGHT: 17,
+    LINE_HEIGHT: 19,
     TEXT_ALIGN: 'center',     // 렌더링 전용 (줄은 레이아웃에서 이미 나뉘어 있다)
     SEED_TEXT: 'SEED',
 
@@ -78,6 +84,24 @@
              prep: { units: 6, cap: 24, budget: 500, total: 6000, keep: 2, from: 'stuck' } },   // 1-step preparatory displacement (E 단계 전용)
       },
     },
+
+    // ── 시각 표현 (렌더링 전용: 노드 좌표 / 충돌 / solver 에는 영향 없음) ──
+    BRANCH_STROKE_WIDTH: 0.6,   // branch / trunk 선 굵기(px). 이전 1.6 → 1 → 0.8 → 0.4 → 0.6
+    GROUND_STROKE_WIDTH: 1,     // 가로 기준선 굵기(px). 이전 1
+    SEED_DISPLAY: 'icon',       // 'icon' | 'icon+text' | 'text' — SEED 는 일반 문장 노드와 다른 별도 렌더 경로를 쓴다
+    SEED_ICON_SIZE: 24,         // 씨앗(물방울) 아이콘 높이(px)
+    SEED_ICON_GAP: 6,           // 가로 기준선과 아이콘 꼭대기 사이 간격(px)
+    SEED_LABEL_GAP: 4,          // 아이콘 아래 라벨(icon+text / text 모드) 간격(px)
+    BRANCH_ORIGIN_OFFSET: 0,    // SEED 의 공통 분기점 높이: SEED 바닥(y) 기준 오프셋(px). 낮을수록(음수) 첫 문장과의 세로 거리가 커진다
+    TRUNK_ABOVE_GROUND: 24,     // 가로선에서 공통 분기점까지 trunk 가 가로선 위로 올라가는 높이(px)
+
+    GROUND_DOT_RADIUS: 0.8,     // 기준선 아래 dot pattern (순수 decoration: node/collision 과 무관)
+    GROUND_DOT_GAP_X: 8,
+    GROUND_DOT_GAP_Y: 8,
+    GROUND_DOT_OPACITY: 0.7,
+    SERVER_ICON_STROKE: 0.8,    // 우상단 sun(서버 indicator) 선 굵기
+    DRAG_PAN_THRESHOLD: 4,      // 이 거리(px) 이상 움직이면 클릭이 아니라 드래그 이동으로 본다
+    ANIMATION_DURATION: 1500,   // addChild 성장 애니메이션(ms). 0 이면 즉시 반영. 렌더링 전용 (S0→S1 보간만 하고 solver/좌표는 건드리지 않음)
 
     // ── 캔버스 ────────────────────────────────────────────────
     CANVAS_MARGIN: 80,

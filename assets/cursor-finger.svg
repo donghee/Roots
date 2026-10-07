@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <!-- 직접 만든 단순 그래픽 손 커서: 위를 가리키는 검지 + 접힌 세 손가락(둥근 마디) + 엄지. hotspot = 검지 끝 (18, 3) -->
+  <path d="M13 8A5 5 0 0 1 23 8L23 22A4 4 0 0 1 31 22L31 23.5A4 4 0 0 1 39 23.5L39 25A4 4 0 0 1 47 25L47 36Q47 45 38 45L18 45Q8 45 8 36L8 33A4 4 0 0 1 13 31Z"
+        fill="#fff" stroke="#000" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M23 22V29M31 23.5V30M39 25V31" stroke="#000" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+</svg>
