@@ -114,6 +114,17 @@
       DRY_RUN_MAX_STAGE: 'D',   // 복제본 시험에서 repair 가 올라갈 최대 단계 (E 는 비싸다). 실제 적용 후 재시도는 전 단계를 쓴다
     },
 
+    // ── insertion 시간 상한 ──
+    // 한 번의 addChild(home-tree repair + ForestSolver 전체)가 쓸 수 있는 총 시간. 넘기면 실패(원상 유지)로 끝낸다. 0 = 무제한.
+    // 정확한 시간 보장이 아니라 수십 초 블로킹 방지가 목적이다.
+    INSERTION_TIME_BUDGET_MS: 2500,
+
+    // ── UI 문구 (임시: 추후 교체) ──
+    UI_TEXT: Object.freeze({
+      NO_SPACE: ['공간이 없습니다.', '다른 문장을 선택해 주세요.'],
+      OK: '확인',
+    }),
+
     // ── 캔버스 ────────────────────────────────────────────────
     CANVAS_MARGIN: 80,
 

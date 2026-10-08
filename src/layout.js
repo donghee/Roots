@@ -815,7 +815,7 @@
         parent.children.pop(); this.nodes.delete(node.id);
         this._nextId = counters[0]; this._nextSeq = counters[1];
         this.recompute();
-        return { nodeId: null, node: null, unresolved: true, strategy: 'unresolved', stage: null, stagesTried: res.stagesTried, evals: res.evals, ms: res.ms,
+        return { nodeId: null, node: null, unresolved: true, timedOut: !!res.timedOut, reason: res.timedOut ? 'time-budget' : undefined, strategy: 'unresolved', stage: null, stagesTried: res.stagesTried, evals: res.evals, ms: res.ms,
           moved: 0, movedIds: [], maxDisp: 0, totalDisp: 0, growth: 0, conflicts: this.findConflicts().length, diag };
       }
       this.recompute();
@@ -833,16 +833,18 @@
      */
     _addChildForest(parent, data) {
       const first = this._addChildRepair(parent, data);
-      if (!first.unresolved || this.roots.length < 2 || !this.cfg.FOREST.ENABLED || parent.deleted) return first;
+      if (!first.unresolved || first.timedOut || this.roots.length < 2 || !this.cfg.FOREST.ENABLED || parent.deleted) return first;
       const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
       this.recompute();
       const before = this._snapshot(), width0 = (() => { const b = this.bounds(); return b.maxX - b.minX; })();
       const plan = Forest.plan(this, parent, data);
+      if (plan && plan.timedOut) { first.timedOut = true; first.reason = 'time-budget'; return first; }
       if (!plan || plan.none) { first.forest = { tried: !!plan, success: false, tested: plan ? plan.tested : 0, ms: plan ? plan.ms : 0 }; return first; }
       Forest.applyShifts(this, plan.shifts, +1);
       const res = this._addChildRepair(parent, data);
-      if (res.unresolved) {                              // 실패: 모든 TREE 위치 원복 (atomic)
+      if (res.unresolved) {                              // 실패(시간 초과 포함): 모든 TREE 위치 원복 (atomic)
         Forest.applyShifts(this, plan.shifts, -1);
+        if (res.timedOut) { first.timedOut = true; first.reason = 'time-budget'; }
         first.forest = { tried: true, success: false, tested: plan.tested, ms: plan.ms, option: plan.option, D: plan.D };
         return first;
       }
@@ -857,7 +859,18 @@
       return res;
     }
 
-    addChild(parentId, data) {
+    /**
+     * opts.timeBudgetMs: insertion 전체 시간 상한(기본 cfg.INSERTION_TIME_BUDGET_MS, 0 이면 무제한). repair 와 ForestSolver 가 하나의 deadline 을 공유한다.
+     * 초과하면 unresolved + timedOut 으로 끝나며 tree 는 호출 직전 상태 그대로다.
+     */
+    addChild(parentId, data, opts) {
+      const budget = opts && opts.timeBudgetMs != null ? opts.timeBudgetMs : this.cfg.INSERTION_TIME_BUDGET_MS;
+      const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      this._deadline = budget > 0 && this.solver === 'repair' ? t0 + budget : 0;
+      try { return this._addChild(parentId, data); } finally { this._deadline = 0; }
+    }
+
+    _addChild(parentId, data) {
       const parent = this.nodes.get(parentId);
       if (!parent) throw new Error('unknown parent ' + parentId);
       if (parent.deleted) return { nodeId: null, node: null, unresolved: true, reason: 'deleted-parent', strategy: 'unresolved', moved: 0, movedIds: [], maxDisp: 0, totalDisp: 0, growth: 0, conflicts: 0 };

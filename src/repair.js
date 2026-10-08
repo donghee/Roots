@@ -10,7 +10,7 @@
  *    이동 노드 수는 비용에도 성공 기준에도 없다.
  *  - 영향 범위 단계: A 새 노드만 / B 직접 충돌 unit / C 충돌 연결 영역 / D 형제 run·조상 / E 전부(SEED 제외).
  *    모든 단계가 S0 에서 시작하고 Δ 만 더한다. 전체 재배치는 없다.
- *  - 결정적: 시계/난수 없음. 중단 기준은 평가 횟수 카운터뿐(ms 는 보고용).
+ *  - 중단 기준: 평가 횟수 카운터(결정적) + insertion 전체 deadline(tree._deadline, 시계). deadline 을 넘기면 TIMEOUT 을 던져 solve 가 원상 복구하고 timedOut 으로 끝낸다.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -23,6 +23,7 @@
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const cmpVec = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
   const has = (arr, k) => arr.indexOf(k) >= 0;
+  const TIMEOUT = { timeBudget: true };   // deadline 초과 신호 (Error 가 아닌 sentinel: stack 비용 없음)
 
   class Session {
     /**
@@ -107,8 +108,11 @@
       return out;
     }
 
+    /** insertion 전체 deadline(tree._deadline, 절대 ms) 초과 시 TIMEOUT 을 던진다. repair/ForestSolver 가 같은 deadline 을 공유한다. */
+    tick() { const d = this.t._deadline; if (d && now() >= d) throw TIMEOUT; }
+
     evalState(delta, ops, parent, dirty) {
-      this.apply(delta); this.evals++;
+      this.tick(); this.apply(delta); this.evals++;
       let conflicts;
       if (!parent) conflicts = this.t.findConflicts();
       else {
@@ -277,7 +281,7 @@
       for (let lv = 1; lv <= this.maxLvNew; lv++) for (const dx of xs) cands.push({ dx, lv, dev: Math.hypot(dx, step * (lv - 1)) });
       cands.sort((a, b) => a.dev - b.dev || Math.abs(a.dx) - Math.abs(b.dx) || b.dx - a.dx || a.lv - b.lv);
       for (const cd of cands) {
-        this.evals++;
+        this.tick(); this.evals++;
         if (!this.placementConflict(cd.dx, cd.lv)) {
           n.dx = 0; n.level = 1;
           const delta = new Map(); if (cd.dx !== 0 || cd.lv !== 1) delta.set(this.newId, [cd.dx, cd.lv - 1]);
@@ -474,6 +478,15 @@
   function solve(tree, ctx, overrides) {
     const t0 = now();
     const S = new Session(tree, ctx, overrides);
+    try { return solveStages(tree, ctx, S, t0); }
+    catch (e) {
+      if (e !== TIMEOUT) throw e;
+      S.apply(new Map());   // 기준 상태로 복구 (호출자가 새 노드 제거 + 카운터 복원)
+      return { ok: false, timedOut: true, evals: S.evals, ms: now() - t0, session: S, stagesTried: [], stagesInfo: {} };
+    }
+  }
+
+  function solveStages(tree, ctx, S, t0) {
     const T_GOOD = S.rc.T_GOOD || (tree.cfg.NODE_WIDTH + tree.cfg.BOX_CLEARANCE);
     const tried = [];
     const infos = {};
@@ -500,5 +513,5 @@
     return { ok: false, evals: S.evals, ms: now() - t0, session: S, stagesTried: tried, stagesInfo: infos };
   }
 
-  return { solve, Session };
+  return { solve, Session, TIMEOUT };
 });

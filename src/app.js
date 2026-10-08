@@ -387,7 +387,7 @@
     else {
       cancelAnim(); const from = snapshotPositions();
       const r = tree.addChild(editing, { text, name });
-      if (r.unresolved) { alert('이 위치에는 문장을 추가할 공간을 만들지 못했습니다. 배치는 바뀌지 않았습니다. (unresolved)'); lastReport = Object.assign({}, r, { unresolvedCount: 1 }); renderPanel(+svg.getAttribute('width'), +svg.getAttribute('height')); return; }
+      if (r.unresolved) { notice.show(CFG.UI_TEXT.NO_SPACE); lastReport = Object.assign({}, r, { unresolvedCount: 1 }); renderPanel(+svg.getAttribute('width'), +svg.getAttribute('height')); return; }
       lastAdded.push(r.node.id); commit(r, [r.node.id], from);
     }
   }
@@ -443,7 +443,13 @@
       description: $('#seed-drawer-desc'), close: $('#seed-drawer-close') },
     onToggle: (open) => $('#stage').classList.toggle('drawer-open', open),   // sun indicator 위치만 정리 (layout 영향 없음)
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawer.isOpen() && !dlg.open) drawer.close(); });
+  // ── 알림 popup (viewport overlay; TREE canvas / drawer / solver 와 무관). 문구는 config UI_TEXT ──
+  const notice = window.PlantTreeNotice.createNotice({ els: { root: $('#notice'), message: $('#notice-message'), ok: $('#notice-ok') }, okText: CFG.UI_TEXT.OK });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (notice.isOpen()) { notice.close(); return; }
+    if (drawer.isOpen() && !dlg.open) drawer.close();
+  });
 
   svg.addEventListener('click', (e) => {
     const g = e.target.closest('.node');

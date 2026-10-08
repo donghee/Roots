@@ -37,6 +37,11 @@
    *   tree 는 변하지 않는다 (시험은 복제본에서).
    */
   function plan(tree, parent, data) {
+    try { return planInner(tree, parent, data); }
+    catch (e) { if (e && e.timeBudget) return { none: true, timedOut: true, tested: 0, ms: 0 }; throw e; }   // plan 은 tree 를 바꾸지 않는다
+  }
+
+  function planInner(tree, parent, data) {
     const t0 = now(), F = tree.cfg.FOREST;
     const roots = tree.roots.slice(), h = roots.indexOf(tree.rootOf(parent.id));
     if (h < 0 || roots.length < 2) return null;
@@ -54,11 +59,14 @@
       return m;
     };
     const works = (opt, D) => {            // 복제본에서: 그룹 이동 → 충돌 없음 → 같은 insertion (낮은 단계까지) 성공?
+      if (tree._deadline && now() >= tree._deadline) throw { timeBudget: true };   // insertion 전체 deadline 공유
       tested++;
       const c = Tree.fromJSON(json, { measure: tree.measure, nodeMode: tree.nodeMode, solver: 'repair', config: tree.cfg });
+      c._deadline = tree._deadline;
       applyShifts(c, shiftsOf(opt, D), +1);
       if (c.findConflicts().length) return false;                        // 이동 자체가 새 충돌을 만들면 후보가 아니다
       const r = c._addChildRepair(c.nodes.get(parent.id), data, { MAX_STAGE: F.DRY_RUN_MAX_STAGE });
+      if (r.timedOut) throw { timeBudget: true };
       return !r.unresolved;
     };
 

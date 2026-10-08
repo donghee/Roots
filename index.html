@@ -97,6 +97,11 @@
   dialog label.f { font-size: 12px; color: var(--muted); }
   .actions { display: flex; gap: 8px; align-items: center; }
   .actions .spacer { flex: 1; }
+  #notice { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: #ffffff66; }
+  #notice[hidden] { display: none; }
+  #notice-box { background: #fff; color: #000; border: 1px solid #000; outline: 1px solid #000; outline-offset: 3px; padding: 28px 36px 20px; min-width: 260px; text-align: center; }
+  #notice-message { margin: 0 0 22px; font: 15px/1.7 var(--font); white-space: pre-line; }
+  #notice-ok { background: #fff; color: #000; border: 1px solid #000; border-radius: 0; padding: 4px 22px; }
   @media (max-width: 760px) {
     body { flex-direction: column; } #panel { width: 100%; height: auto; max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--panel-line); }
     #stage { height: auto; flex: 1; min-height: 0; }
@@ -206,6 +211,7 @@
   </form>
 </dialog>
 
+<div id="notice" hidden><div id="notice-box" role="alertdialog" aria-live="assertive"><p id="notice-message"></p><button id="notice-ok" type="button"></button></div></div>
 <script src="src/config.js"></script>
 <script src="src/repair.js"></script>
 <script src="src/forest.js"></script>
@@ -213,6 +219,7 @@
 <script src="src/seeds.js"></script>
 <script src="src/seed-drawer.js"></script>
 <script src="src/viewport.js"></script>
+<script src="src/notice.js"></script>
 <script src="src/app.js"></script>
 </body>
 </html>
