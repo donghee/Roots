@@ -57,7 +57,8 @@
   #seed-drawer h2 { margin: 0; font: 600 20px/1.3 var(--font); }
   #seed-drawer-close { border: 0; background: transparent; font-size: 28px; line-height: 1; padding: 0 6px; color: inherit; }
   #seed-drawer .body { flex: 1; overflow-y: auto; padding: 0 24px 32px; }
-  #seed-drawer-image, #seed-drawer-image-ph { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border: 1px solid var(--panel-line); }
+  #seed-drawer-image-ph { display: block; width: 100%; aspect-ratio: 4 / 3; border: 1px solid var(--panel-line); }
+  #seed-drawer-image { display: block; width: 100%; height: auto; max-height: 60vh; object-fit: contain; background: #fff; }   /* 원본 비율 유지, 전체가 보이게 */
   #seed-drawer-image-ph { display: flex; align-items: center; justify-content: center; color: var(--muted); background: #f6f6f4; font-size: 13px; }
   #seed-drawer-image[hidden], #seed-drawer-image-ph[hidden] { display: none; }
   #seed-drawer-desc { margin: 18px 0 0; font: 14px/1.7 var(--font); white-space: pre-wrap; }
@@ -95,13 +96,30 @@
            border: 1px solid var(--panel-line); background: var(--box); color: var(--ink); margin: 3px 0 10px; }
   dialog textarea { min-height: 74px; resize: vertical; }
   dialog label.f { font-size: 12px; color: var(--muted); }
+  .rel-box { padding: 6px 8px; border: 1px dashed var(--panel-line); border-radius: 6px; margin-bottom: 6px; word-break: break-all; }
+  #rel-new { width: 100%; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--panel-line); background: var(--box); color: var(--ink); margin-bottom: 6px; resize: vertical; }
+  #rel-results ol { margin: 8px 0 0; padding-left: 20px; } #rel-results li { margin-bottom: 8px; }
+  #rel-results .meta { color: var(--muted); font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  /* 출력 미리보기: 80mm 논리 폭 종이. 모든 값은 config PRINT 에서 app.js 가 --print-* 변수로 주입한다 (임시값; archive PNG 렌더러도 같은 config 를 읽는다) */
+  #print-preview { width: min(560px, 94vw); max-height: 92vh; overflow: auto; }
+  #print-sheet { width: calc(var(--print-width-mm) * 1mm); margin: 0 auto; background: #fff; color: #000; outline: 1px solid var(--panel-line);
+                 padding: calc(var(--print-padding-y-mm) * 1mm) calc(var(--print-padding-x-mm) * 1mm); word-break: keep-all; overflow-wrap: anywhere; }
+  #ps-title { text-align: center; font-weight: var(--print-title-weight); font-size: calc(var(--print-title-size-mm) * 1mm); line-height: var(--print-title-line-height); }
+  #ps-plant { display: block; max-width: 100%; max-height: calc(var(--print-image-max-height-mm) * 1mm); width: auto; height: auto; object-fit: contain; background: #fff;
+              margin: calc(var(--print-gap-title-image-mm) * 1mm) auto 0; }
+  #ps-plant[hidden] { display: none; }
+  #ps-body { margin-top: calc(var(--print-gap-image-body-mm) * 1mm); font-size: calc(var(--print-body-size-mm) * 1mm); line-height: var(--print-body-line-height); text-align: left; }
+  #ps-body p { margin: 0 0 calc(var(--print-gap-sentence-mm) * 1mm); }
+  #ps-body p:last-child { margin-bottom: 0; }
+  #ps-attr { margin-top: calc(var(--print-gap-body-attribution-mm) * 1mm); font-size: calc(var(--print-attribution-size-mm) * 1mm); line-height: var(--print-attribution-line-height); color: var(--print-attribution-color); }
+  #ps-attr[hidden] { display: none; }
   .actions { display: flex; gap: 8px; align-items: center; }
   .actions .spacer { flex: 1; }
-  #notice { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: #ffffff66; }
-  #notice[hidden] { display: none; }
-  #notice-box { background: #fff; color: #000; border: 1px solid #000; outline: 1px solid #000; outline-offset: 3px; padding: 28px 36px 20px; min-width: 260px; text-align: center; }
-  #notice-message { margin: 0 0 22px; font: 15px/1.7 var(--font); white-space: pre-line; }
-  #notice-ok { background: #fff; color: #000; border: 1px solid #000; border-radius: 0; padding: 4px 22px; }
+  .notice { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: #ffffff66; }
+  .notice[hidden] { display: none; }
+  .notice-box { background: #fff; color: #000; border: 1px solid #000; outline: 1px solid #000; outline-offset: 3px; padding: 28px 36px 20px; min-width: 260px; text-align: center; }
+  .notice-message { margin: 0 0 22px; font: 15px/1.7 var(--font); white-space: pre-line; }
+  .notice-ok { background: #fff; color: #000; border: 1px solid #000; border-radius: 0; padding: 4px 22px; }
   @media (max-width: 760px) {
     body { flex-direction: column; } #panel { width: 100%; height: auto; max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--panel-line); }
     #stage { height: auto; flex: 1; min-height: 0; }
@@ -149,6 +167,15 @@
     <button data-act="reset" class="danger">초기화</button>
   </div>
 
+  <h2>관련 문장 찾기 (개발용)</h2>
+  <div class="row"><button type="button" id="rel-fixture">테스트 문장 100개 불러오기</button></div>
+  <div id="rel-status" class="rel-box" hidden></div>
+  <div id="rel-selected" class="rel-box"></div>
+  <textarea id="rel-new" rows="2" placeholder="새 문장"></textarea>
+  <div class="row"><button type="button" id="rel-find">관련 문장 찾기</button></div>
+  <div id="rel-results"></div>
+  <div id="rel-compose" hidden><h2>출력 순서 미리보기</h2><ol></ol></div>
+
   <h2>마지막 동작 결과</h2>
   <div id="stats"></div>
   <div class="row" style="margin-top:8px">
@@ -175,7 +202,7 @@
 
 <div id="stage">
   <main id="viewport"><svg id="tree" xmlns="http://www.w3.org/2000/svg"></svg></main>
-  <div id="logo">침입의 글쓰기</div>
+  <div id="logo"></div>   <!-- 문구는 config SITE_TITLE (출력물과 공유) -->
   <div id="server-indicator" aria-label="서버 사용량" role="img"></div>
   <!-- SEED 정보 drawer: stage 위에 떠 있는 overlay (TREE canvas / 스크롤 / layout 과 무관). 내용은 src/seeds.js 데이터 -->
   <aside id="seed-drawer" hidden data-open="false" aria-label="식물 정보">
@@ -188,6 +215,15 @@
   </aside>
 </div>
 
+<dialog id="print-preview">
+  <h3>출력 미리보기 (개발용)</h3>
+  <!-- 실제 출력 영역(#print-sheet)만 PNG 가 된다. 아래 debug / 버튼 / 알림은 개발 UI 라서 인쇄·PNG 에 들어가지 않는다 -->
+  <div id="print-sheet"><div id="ps-title"></div><img id="ps-plant" alt="" hidden><div id="ps-body"></div><div id="ps-attr" hidden></div></div>
+  <div class="rel-box" style="margin-top:12px"><div class="meta" style="font-weight:700">debug · 인쇄되지 않음</div><div id="pv-debug" class="meta"></div></div>
+  <div id="pv-status" class="meta" style="margin-top:8px"></div>
+  <div class="actions" style="margin-top:10px"><span class="spacer"></span><button type="button" id="pv-save" class="primary">PNG + 기록 저장</button><button type="button" id="pv-close">닫기</button></div>
+  <div class="notice" hidden><div class="notice-box" role="alertdialog" aria-live="assertive"><p class="notice-message"></p><button class="notice-ok" type="button"></button></div></div>
+</dialog>
 <dialog id="editor">
   <form method="dialog" id="editor-form">
     <h3 id="ed-title">문장</h3>
@@ -205,13 +241,14 @@
     <div class="actions">
       <button type="button" id="ed-delete" class="danger">삭제</button>
       <span class="spacer"></span>
+      <button type="button" id="ed-preview">출력 미리보기</button>
       <button type="button" id="ed-cancel">취소</button>
       <button type="button" id="ed-save" class="primary">저장</button>
     </div>
   </form>
 </dialog>
 
-<div id="notice" hidden><div id="notice-box" role="alertdialog" aria-live="assertive"><p id="notice-message"></p><button id="notice-ok" type="button"></button></div></div>
+<div id="notice" class="notice" hidden><div class="notice-box" role="alertdialog" aria-live="assertive"><p class="notice-message"></p><button class="notice-ok" type="button"></button></div></div>
 <script src="src/config.js"></script>
 <script src="src/repair.js"></script>
 <script src="src/forest.js"></script>
@@ -220,6 +257,11 @@
 <script src="src/seed-drawer.js"></script>
 <script src="src/viewport.js"></script>
 <script src="src/notice.js"></script>
+<script src="src/related-sentences.js"></script>
+<script src="src/print.js"></script>
+<script src="src/print-render.js"></script>
+<script src="src/test-sentences.js"></script>
+<script src="src/test-fixture.js"></script>
 <script src="src/app.js"></script>
 </body>
 </html>

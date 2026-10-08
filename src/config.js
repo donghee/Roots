@@ -119,10 +119,44 @@
     // 정확한 시간 보장이 아니라 수십 초 블로킹 방지가 목적이다.
     INSERTION_TIME_BUDGET_MS: 2500,
 
+    // ── 사이트 이름: 브라우저 상단 로고와 출력물이 같은 값을 쓴다 ──
+    SITE_TITLE: '침입의 글쓰기',
+
+    // ── 출력물 (모든 값은 임시: 실제 프린터 연결 뒤 출력물을 보며 조정한다) ──
+    // 개념상 세 가지 폭을 분리한다:  preview 폭(PRINT.PAPER_WIDTH_MM, 화면 시뮬레이션용 논리 폭)
+    //                               archive PNG 폭(ARCHIVE_IMAGE_WIDTH_PX, 기록용 raster)
+    //                               future printer 폭(미정: 실제 printable width / native DPI 에 맞는 별도 print renderer 로 만든다)
+    // 길이 단위는 mm — preview(CSS) 와 archive PNG(canvas) 가 같은 값을 읽어 같은 모양이 된다.
+    PRINT: {
+      PAPER_WIDTH_MM: 80,
+      PADDING_X_MM: 7,
+      PADDING_Y_MM: 8,
+      TITLE_SIZE_MM: 4.6,
+      TITLE_WEIGHT: 700,
+      TITLE_LINE_HEIGHT: 1.3,
+      BODY_SIZE_MM: 3.5,
+      BODY_LINE_HEIGHT: 1.75,
+      IMAGE_MAX_HEIGHT_MM: 46,
+      GAP_TITLE_IMAGE_MM: 5,
+      GAP_IMAGE_BODY_MM: 7,
+      GAP_SENTENCE_MM: 3.2,
+      GAP_BODY_ATTRIBUTION_MM: 14,
+      ATTRIBUTION_SIZE_MM: 2.6,
+      ATTRIBUTION_LINE_HEIGHT: 1.6,
+      ATTRIBUTION_COLOR: '#444444',
+    },
+    ARCHIVE_IMAGE_WIDTH_PX: 945,   // archive PNG 폭 (80mm ≈ 300dpi). 실제 프린터 DPI / printable width 가 아니다.
+
+    // ── 출력 composition ──
+    RELATED_OUTPUT_COUNT: 3,
+    RELATED_DIVERSITY_WEIGHT: 0.35,   // related 선택 시 adjusted = relevance − (이미 뽑힌 related 와의 최대 유사도 0..100) × 이 값. 0 이면 단순 top-N    // 최종 출력에 쓰는 관련 문장 수 (related 1..N → selected → new)
+
     // ── UI 문구 (임시: 추후 교체) ──
     UI_TEXT: Object.freeze({
       NO_SPACE: ['공간이 없습니다.', '다른 문장을 선택해 주세요.'],
       OK: '확인',
+      SAVE_PRINT_FAILED: ['출력 파일을 저장하지 못했습니다.'],
+      SAVE_PRINT_OK: '출력 기록을 저장했습니다',
     }),
 
     // ── 캔버스 ────────────────────────────────────────────────

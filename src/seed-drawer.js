@@ -14,12 +14,13 @@
   function createSeedDrawer(o) {
     const { seeds, els } = o;
     let currentId = null;
+    const showPlaceholder = () => { els.image.hidden = true; els.imagePlaceholder.hidden = false; els.imagePlaceholder.textContent = '이미지 준비 중'; };
     function fill(id) {
       const s = seeds[id];
       els.title.textContent = s.name;
       els.description.textContent = s.description || '';
       if (s.image) { els.image.src = s.image; els.image.hidden = false; els.imagePlaceholder.hidden = true; els.image.alt = s.name; }
-      else { els.image.hidden = true; els.imagePlaceholder.hidden = false; els.imagePlaceholder.textContent = '이미지 준비 중'; }
+      else showPlaceholder();
     }
     const api = {
       /** 같은 drawer 를 열거나(이미 열려 있으면 내용만 교체) 한다 */
@@ -39,6 +40,8 @@
       isOpen() { return currentId !== null; },
       current() { return currentId; },
     };
+    // 이미지 로딩 실패 → 기존 placeholder (drawer 는 깨지지 않는다). 이미 다른 SEED 로 바뀐 뒤 늦게 온 error 는 무시한다.
+    if (els.image.addEventListener) els.image.addEventListener('error', () => { if (currentId !== null && seeds[currentId] && seeds[currentId].image) showPlaceholder(); });
     if (els.close && els.close.addEventListener) els.close.addEventListener('click', () => api.close());
     return api;
   }

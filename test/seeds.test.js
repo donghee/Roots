@@ -124,7 +124,7 @@ test('L/M/N. SEED click → drawer open, 다른 SEED click → 내용 교체, cl
   const els = fakeEls(); const toggles = []; const d = createSeedDrawer({ seeds: Seeds.byId, els, onToggle: (o) => toggles.push(o) });
   assert.strictEqual(d.isOpen(), false);
   assert.ok(d.open('seed-paulownia')); assert.strictEqual(d.isOpen(), true); assert.strictEqual(els.root.hidden, false); assert.strictEqual(els.title.textContent, '갯오동나무'); assert.strictEqual(els.root.dataset.open, 'true');
-  assert.strictEqual(els.description.textContent, Seeds.PLACEHOLDER_DESCRIPTION); assert.strictEqual(els.image.hidden, true); assert.strictEqual(els.imagePlaceholder.hidden, false);
+  assert.strictEqual(els.description.textContent, Seeds.PLACEHOLDER_DESCRIPTION); assert.strictEqual(els.image.hidden, false); assert.strictEqual(els.image.src, Seeds.byId['seed-paulownia'].image); assert.strictEqual(els.imagePlaceholder.hidden, true);   // 이미지 있음 → placeholder 숨김
   assert.ok(d.open('seed-sicyos')); assert.strictEqual(els.title.textContent, '가시박'); assert.strictEqual(d.current(), 'seed-sicyos'); assert.strictEqual(els.root.dataset.seed, 'seed-sicyos'); assert.strictEqual(els.root.hidden, false);
   els.close.handlers.click(); assert.strictEqual(d.isOpen(), false); assert.strictEqual(els.root.hidden, true); assert.strictEqual(els.root.dataset.open, 'false');
   assert.strictEqual(d.open('없는-seed'), false); assert.strictEqual(d.isOpen(), false);
@@ -136,9 +136,9 @@ test('O. drawer open/close 는 TREE world 좌표와 저장 JSON 을 바꾸지 �
   for (const id of IDS) { d.open(id); assert.strictEqual(xy(t), before); } d.close();
   assert.strictEqual(xy(t), before); assert.strictEqual(JSON.stringify(t.toJSON()), json);
 });
-test('식물 정보 데이터: 실제 이름, image/description 은 placeholder, id 안정적', () => {
+test('식물 정보 데이터: 실제 이름, image 경로 연결 / description 은 placeholder, id 안정적', () => {
   assert.deepStrictEqual(IDS, ['seed-paulownia', 'seed-humulus', 'seed-ragweed', 'seed-sicyos']);
-  for (const s of Seeds.SEEDS) { assert.strictEqual(s.image, null); assert.strictEqual(s.description, Seeds.PLACEHOLDER_DESCRIPTION); assert.ok(Seeds.byId[s.id]); }
+  for (const s of Seeds.SEEDS) { assert.ok(/^\.\/assets\/plants\/[a-z]+\.png$/.test(s.image)); assert.strictEqual(s.description, Seeds.PLACEHOLDER_DESCRIPTION); assert.ok(Seeds.byId[s.id]); }
 });
 
 console.log(passed + ' passed' + (process.exitCode ? ' (some FAILED)' : ''));

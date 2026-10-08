@@ -14,10 +14,10 @@
 
   const PLACEHOLDER_DESCRIPTION = '설명 준비 중입니다.';
   const SEEDS = [
-    { id: 'seed-paulownia', name: '갯오동나무', image: null, description: PLACEHOLDER_DESCRIPTION },
-    { id: 'seed-humulus', name: '환삼덩굴', image: null, description: PLACEHOLDER_DESCRIPTION },
-    { id: 'seed-ragweed', name: '돼지풀', image: null, description: PLACEHOLDER_DESCRIPTION },
-    { id: 'seed-sicyos', name: '가시박', image: null, description: PLACEHOLDER_DESCRIPTION },
+    { id: 'seed-paulownia', name: '갯오동나무', image: './assets/plants/paulownia.png', description: PLACEHOLDER_DESCRIPTION },
+    { id: 'seed-humulus', name: '환삼덩굴', image: './assets/plants/humulus.png', description: PLACEHOLDER_DESCRIPTION },
+    { id: 'seed-ragweed', name: '돼지풀', image: './assets/plants/ragweed.png', description: PLACEHOLDER_DESCRIPTION },
+    { id: 'seed-sicyos', name: '가시박', image: './assets/plants/sicyos.png', description: PLACEHOLDER_DESCRIPTION },
   ];
   const byId = Object.freeze(Object.fromEntries(SEEDS.map((s) => [s.id, Object.freeze(Object.assign({}, s))])));
 

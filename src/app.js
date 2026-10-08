@@ -22,6 +22,7 @@
 
   // ── 타이포그래피: config.js 가 유일한 원본. 측정(canvas)과 렌더링(SVG)이 같은 값을 쓴다 ──
   document.documentElement.style.setProperty('--font', CFG.FONT_FAMILY);
+  $('#logo').textContent = CFG.SITE_TITLE;   // 브라우저 상단 로고 = 출력물 제목 (같은 config 값)
   svg.style.fontFamily = NODE_FONT_FAMILY;   // 문장 node 글꼴 (UI/로고는 --font)
   svg.style.fontSize = CFG.FONT_SIZE + 'px';
 
@@ -212,6 +213,7 @@
 
   function renderPanel(width, height) {
     const t = tree.nodes.get(targetId);
+    $('#rel-selected').textContent = t && t.parentId ? t.text : '(문장을 선택하세요)';
     $('#target-info').textContent = t ? '선택: ' + (t.text.length > 28 ? t.text.slice(0, 28) + '…' : t.text) : '선택 없음';
     const conflicts = tree.findConflicts().length;
     const r = lastReport;
@@ -371,6 +373,70 @@
     if (!r.checked) return;
     $('#ed-text').value = edit ? n.text : ''; $('#ed-name').value = edit ? n.name : '';
   }));
+  // ── 출력 미리보기 popup (개발/검토용) ──
+  //  · 미리보기를 열어도 아무것도 저장하지 않는다. [PNG + 기록 저장] 을 눌러야 exports/prints/ 에 PNG + JSON 이 한 쌍으로 저장된다.
+  //  · 출력 영역(#print-sheet) 과 개발 UI(debug / 버튼 / 알림) 는 분리돼 있고, PNG 는 printData 만으로 canvas 에 직접 그린다.
+  const pv = $('#print-preview'), Related = window.PlantTreeRelated, Print = window.PlantTreePrint, PrintRender = window.PlantTreePrintRender;
+  const pvNotice = window.PlantTreeNotice.createNotice({ els: { root: pv.querySelector('.notice'), message: pv.querySelector('.notice-message'), ok: pv.querySelector('.notice-ok') }, okText: CFG.UI_TEXT.OK });
+  pv.addEventListener('cancel', (e) => { if (pvNotice.isOpen()) { e.preventDefault(); pvNotice.close(); } });   // ESC: 알림이 떠 있으면 알림만 닫는다
+  let lastPrint = null, savingPrint = false;
+  { const root = document.documentElement.style, P = CFG.PRINT;   // 출력 임시값은 config PRINT 한 곳 → CSS 변수
+    root.setProperty('--print-width-mm', P.PAPER_WIDTH_MM); root.setProperty('--print-padding-x-mm', P.PADDING_X_MM); root.setProperty('--print-padding-y-mm', P.PADDING_Y_MM);
+    root.setProperty('--print-title-size-mm', P.TITLE_SIZE_MM); root.setProperty('--print-title-weight', P.TITLE_WEIGHT); root.setProperty('--print-title-line-height', P.TITLE_LINE_HEIGHT);
+    root.setProperty('--print-body-size-mm', P.BODY_SIZE_MM); root.setProperty('--print-body-line-height', P.BODY_LINE_HEIGHT);
+    root.setProperty('--print-image-max-height-mm', P.IMAGE_MAX_HEIGHT_MM); root.setProperty('--print-gap-title-image-mm', P.GAP_TITLE_IMAGE_MM);
+    root.setProperty('--print-gap-image-body-mm', P.GAP_IMAGE_BODY_MM); root.setProperty('--print-gap-sentence-mm', P.GAP_SENTENCE_MM);
+    root.setProperty('--print-gap-body-attribution-mm', P.GAP_BODY_ATTRIBUTION_MM); root.setProperty('--print-attribution-size-mm', P.ATTRIBUTION_SIZE_MM);
+    root.setProperty('--print-attribution-line-height', P.ATTRIBUTION_LINE_HEIGHT); root.setProperty('--print-attribution-color', P.ATTRIBUTION_COLOR);
+    $('#print-sheet').style.fontFamily = NODE_FONT_FAMILY; }
+
+  $('#ed-preview').onclick = () => {
+    const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
+    if (!text) { $('#ed-text').focus(); return; }
+    const rel = Related.findDiverseRelated({ tree, selectedNodeId: editing, newSentence: text, count: CFG.RELATED_OUTPUT_COUNT, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId });
+    const sel = tree.nodes.get(editing);
+    const out = Related.composeOutput({ relatedSentences: rel, relatedCount: CFG.RELATED_OUTPUT_COUNT, corpus: Related.corpusOf(tree), plant: Related.plantOf(tree, editing, Seeds.byId),   // plant = selected 문장의 home SEED (image 경로는 SEED metadata)
+      selectedSentence: { id: editing, text: sel.parentId ? sel.text : '', name: sel.name }, newSentence: { text, name } });
+    const printData = Print.buildPrintData(out, CFG.SITE_TITLE), debugData = Print.buildDebugData(out);
+    lastPrint = { printData, record: Print.buildArchiveRecord({ out, title: CFG.SITE_TITLE, paperWidthMm: CFG.PRINT.PAPER_WIDTH_MM, archiveImageWidthPx: CFG.ARCHIVE_IMAGE_WIDTH_PX }) };
+    // 출력 영역: printData 만 사용
+    $('#ps-title').textContent = printData.title;
+    const body = $('#ps-body'); body.textContent = '';
+    for (const t of printData.sentences) { const p = document.createElement('p'); p.textContent = t; body.appendChild(p); }
+    const pimg = $('#ps-plant');
+    pimg.onerror = () => { pimg.hidden = true; };
+    if (printData.plant && printData.plant.image) { pimg.src = printData.plant.image; pimg.alt = printData.plant.name; pimg.hidden = false; } else { pimg.removeAttribute('src'); pimg.hidden = true; }
+    const attr = $('#ps-attr'); attr.textContent = printData.attributionText; attr.hidden = !printData.attributionText;   // 이름이 없으면 영역 자체를 숨긴다
+    // 개발 UI: debugData + related 출처
+    const o = debugData.ordering;
+    $('#pv-debug').textContent = (out.plant ? 'plant: ' + out.plant.name + ' (' + out.plant.seedId + ')\n\n' : '') + out.debug.map((d, i) => (i + 1) + '. [' + d.role + (d.seedName ? ' / ' + d.seedName : '') + (d.score != null ? ' / related score ' + d.score : '') + (d.diversity ? ' · sim↔prev ' + d.diversity.maxSimilarity + ' → penalty ' + d.diversity.penalty + ' → adjusted ' + d.diversity.adjusted : '') + ']').join('\n')
+      + '\n\n' + debugData.transitions.map((t) => t.from + ' → ' + t.to + ' : ' + t.score).join('\n') + '\nsequenceScore ' + o.score + ' (' + o.permutations + '개 평가 / selected→new 만족 ' + o.validPermutations + '개, ' + o.ms.toFixed(1) + 'ms)';
+    $('#pv-debug').style.whiteSpace = 'pre-wrap';
+    $('#pv-status').textContent = '';
+    pv.showModal();
+  };
+
+  const loadImage = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('image load failed')); im.src = src; });
+  const blobToBase64 = (blob) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+  $('#pv-save').onclick = async () => {
+    if (!lastPrint || savingPrint) return;
+    savingPrint = true; $('#pv-save').disabled = true; $('#pv-status').textContent = '';
+    try {   // 저장 과정은 tree / composition 데이터를 읽기만 한다 → 실패해도 TREE state 는 그대로
+      const pd = lastPrint.printData;
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      const imgEl = pd.plant && pd.plant.image ? await loadImage(pd.plant.image).catch(() => null) : null;
+      const mctx = document.createElement('canvas').getContext('2d');
+      const layout = PrintRender.layoutPrint(pd, { print: CFG.PRINT, widthPx: CFG.ARCHIVE_IMAGE_WIDTH_PX, fontFamily: NODE_FONT_FAMILY,
+        measure: (t, f) => { mctx.font = f; return mctx.measureText(t).width; }, image: imgEl && { width: imgEl.naturalWidth, height: imgEl.naturalHeight } });
+      const canvas = PrintRender.renderToCanvas(document.createElement('canvas'), layout, imgEl);
+      const blob = await new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'));
+      const r = await Print.savePrintArchive({ fetchImpl: (u, o) => fetch(u, o), pngBase64: await blobToBase64(blob), metadata: Object.assign({}, lastPrint.record, { createdAt: new Date().toISOString() }) });
+      if (!r.ok) throw new Error(r.error);
+      $('#pv-status').textContent = CFG.UI_TEXT.SAVE_PRINT_OK + ': exports/prints/' + r.png + ' (+ .json) · ' + layout.width + '×' + layout.height + 'px';
+    } catch (e) { pvNotice.show(CFG.UI_TEXT.SAVE_PRINT_FAILED); }
+    finally { savingPrint = false; $('#pv-save').disabled = false; }
+  };
+  $('#pv-close').onclick = () => pv.close();   // ESC 로도 닫힌다 (native dialog)
   $('#ed-cancel').onclick = () => dlg.close();
   $('#ed-save').onclick = saveEditor;
   dlg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEditor(); } });
@@ -444,12 +510,55 @@
     onToggle: (open) => $('#stage').classList.toggle('drawer-open', open),   // sun indicator 위치만 정리 (layout 영향 없음)
   });
   // ── 알림 popup (viewport overlay; TREE canvas / drawer / solver 와 무관). 문구는 config UI_TEXT ──
-  const notice = window.PlantTreeNotice.createNotice({ els: { root: $('#notice'), message: $('#notice-message'), ok: $('#notice-ok') }, okText: CFG.UI_TEXT.OK });
+  const notice = window.PlantTreeNotice.createNotice({ els: { root: $('#notice'), message: $('#notice .notice-message'), ok: $('#notice .notice-ok') }, okText: CFG.UI_TEXT.OK });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (notice.isOpen()) { notice.close(); return; }
     if (drawer.isOpen() && !dlg.open) drawer.close();
   });
+
+  // ── 테스트 fixture (개발용): TEST_SENTENCES 100개를 solver 없이 직접 배치한다. theme 은 평가용 표시일 뿐 알고리즘 입력이 아니다 ──
+  const themeByText = new Map(Object.values(window.PlantTreeTestSentences.TEST_SENTENCES).flat().map((d) => [d.text, d.theme]));
+  $('#rel-fixture').onclick = () => {
+    if (!confirm('현재 트리를 지우고 테스트 문장 100개(SEED 4개 × 25)로 바꿀까요?')) return;
+    cancelAnim();
+    const fx = window.PlantTreeTestFixture.buildFixture({ PlantTree, measure, nodeMode: NODE_MODE, solver: SOLVER });
+    tree = fx.tree; targetId = tree.roots[0]; lastAdded = []; prevCanvas = null; frameState = null;
+    commit(null, []); frameInitial();
+    const st = fx.stats, el = $('#rel-status'); el.hidden = false;
+    el.textContent = `문장 ${st.total}개 (${Object.values(st.perTree).join(' / ')}) · 생성 ${st.ms.toFixed(1)}ms · 충돌 ${st.conflicts} · solver 미사용`;
+  };
+
+  // ── 관련 문장 찾기 (개발용, read-only 분석: tree / layout / solver / 저장과 무관) ──
+  $('#rel-find').onclick = () => {
+    const out = $('#rel-results'); out.textContent = ''; $('#rel-compose').hidden = true;
+    const sel = tree.nodes.get(targetId);
+    if (!sel || !sel.parentId) { out.textContent = '먼저 기존 문장을 선택하세요.'; return; }
+    const res = window.PlantTreeRelated.findRelatedSentences({ tree, selectedNodeId: targetId, newSentence: $('#rel-new').value, limit: 5, seeds: Seeds.byId });
+    if (!res.length) { out.textContent = '관련 문장이 없습니다.'; return; }
+    const ol = document.createElement('ol');
+    for (const r of res) {
+      const li = document.createElement('li'), t = document.createElement('div'), m = document.createElement('div');
+      t.textContent = '"' + r.text + '"';
+      m.className = 'meta';
+      m.textContent = `TREE: ${r.seedName}\nscore ${r.score} = semantic ${r.semanticScore} + sameTree ${r.sameTreeBonus} + dist ${r.treeDistanceBonus}` + (r.matched.length ? `\nmatched: ${r.matched.join(', ')}` : '') + (themeByText.has(r.text) ? `\ntheme(평가용): ${themeByText.get(r.text)}` : '');
+      m.style.whiteSpace = 'pre-wrap';
+      li.append(t, m); ol.appendChild(li);
+    }
+    out.appendChild(ol);
+    // 출력 순서 미리보기: related 1..N → selected → new (원문 그대로; debug 정보는 별도 라벨)
+    const div = window.PlantTreeRelated.findDiverseRelated({ tree, selectedNodeId: targetId, newSentence: $('#rel-new').value, count: CFG.RELATED_OUTPUT_COUNT, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId });
+    const comp = window.PlantTreeRelated.composeOutput({ relatedSentences: div, relatedCount: CFG.RELATED_OUTPUT_COUNT, corpus: window.PlantTreeRelated.corpusOf(tree),
+      selectedSentence: { id: targetId, text: sel.text, name: sel.name }, newSentence: { text: $('#rel-new').value, name: '' } });
+    const cl = $('#rel-compose ol'); cl.textContent = '';
+    comp.sentences.forEach((text, i) => {
+      const li = document.createElement('li'), d = comp.debug[i];
+      li.textContent = text;
+      const tag = document.createElement('span'); tag.className = 'meta'; tag.textContent = '  [' + d.role + ']';
+      li.appendChild(tag); cl.appendChild(li);
+    });
+    $('#rel-compose').hidden = false;
+  };
 
   svg.addEventListener('click', (e) => {
     const g = e.target.closest('.node');
