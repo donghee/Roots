@@ -157,6 +157,15 @@
     NEAR_DUPLICATE_PENALTY: 100,
     RELATED_DIVERSITY_WEIGHT: 0.35,   // related 선택 시 adjusted = relevance − (이미 뽑힌 related 와의 최대 유사도 0..100) × 이 값. 0 이면 단순 top-N    // 최종 출력에 쓰는 관련 문장 수 (related 1..N → selected → new)
 
+    // ── related 후보 선택: relation reranking (실험, 약하게) ──
+    //   finalCandidateScore = semanticScore + sameTreeBonus + treeDistanceBonus + relationScore − redundancyPenalty
+    //   1단계: semantic(+sameTree+distance) 상위 POOL_SIZE 개만 후보군. 2단계: 후보군 안에서 relationScore − redundancy(diversity/near-duplicate) 로 재정렬.
+    //   relationScore 는 CONTEXT 의 신호(question / contrast / cause / consequence / expansion / perspectiveShift)를 selected · new 에 대해 재사용한다 (최종 ordering 보다 약하게).
+    //   semantic gate: 후보의 semanticScore ≥ MIN_SEMANTIC, 그리고 anchor(selected / new) 와의 text similarity 가 CONTEXT.LINK_MIN_SIMILARITY 이상 (CONTEXT 규칙 재사용).
+    //   반복은 relation 이 아니다: anchor 와의 similarity > CONTEXT.REDUNDANCY_THRESHOLD 이면 relation 0 (redundancy 는 기존 diversity / near-duplicate 가 처리).
+    //   relationScore ≤ min(MAX_BONUS, semanticScore × MAX_SEMANTIC_RATIO) → semantic 을 절대 넘어서지 못한다. ENABLED false 면 기존 선택과 같다.
+    RELATION: Object.freeze({ ENABLED: true, POOL_SIZE: 20, WEIGHT: 0.5, MAX_BONUS: 4, MAX_SEMANTIC_RATIO: 0.25, MIN_SEMANTIC: 10 }),
+
     // ── 출력 순서: context progression (실험) ──
     //   connectionScore(A→B) = semanticScore(0..100, 대칭) + contextProgressionScore(A→B, 방향성) − redundancyPenalty
     //   semantic 이 기본이고 context 는 방향만 조금 조정한다 (문장 쌍 similarity 중앙값 ≈ 2, p75 ≈ 13 기준으로 작은 값).
@@ -172,7 +181,14 @@
       PERSPECTIVE_SHIFT_BONUS: 2, // 공유 단어로 주제를 유지하면서 keyword group 이 다른 group 으로 이동
       REDUNDANCY_WEIGHT: 0.6,     // redundancyPenalty = max(0, similarity − REDUNDANCY_THRESHOLD) × 이 값
       REDUNDANCY_THRESHOLD: 45,
-      LINK_MIN_SIMILARITY: 5,     // 모든 context bonus 는 주제 연결(similarity ≥ 이 값)이 있을 때만 — marker 만으로 무관한 문장을 끌어오지 않는다
+      LINK_MIN_SIMILARITY: 5,
+      // 질문 → 응답: 의문사 / 공유 단어 하나만으로는 응답이 아니다. 질문의 핵심 content word 를 B 가 QUESTION_MIN_SHARED 개 이상 공유하거나,
+      //   1개 이상 공유 + similarity ≥ QUESTION_MIN_SIMILARITY 일 때만 응답으로 본다 (의문사·조사·stopword 는 공유 단어로 세지 않는다)
+      QUESTION_MIN_SHARED: 2,
+      QUESTION_MIN_SIMILARITY: 10,
+      // 단순 부정(negation marker: '않는다' 등)은 A 와 content word 를 NEGATION_MIN_SHARED 개 이상 공유할 때만(= 같은 내용을 부정할 때만) 약한 대조로 본다
+      NEGATION_MIN_SHARED: 2,
+      NON_CONTENT: Object.freeze(['아니', '않', '하다', '한다', '하는', '된다', '되는', '되기', '있을', '있는', '있다', '없다', '같다', '모두']),   // 공유 content word 로 세지 않는 기능어 (접두어 일치)     // 모든 context bonus 는 주제 연결(similarity ≥ 이 값)이 있을 때만 — marker 만으로 무관한 문장을 끌어오지 않는다
       EXPANSION_RANGE: Object.freeze([8, 15, 30, 45]),   // similarity 사다리꼴: 8 에서 0 → 15..30 에서 1 → 45 에서 0
       EXPANSION_MIN_NOVELTY: 0.4, // B 의 단어 중 A 에 없는 단어 비율
 
@@ -180,9 +196,12 @@
       //   start: 문장 첫 어절, contains: 문장 어디든, end: 문장 끝(마침표 제외), exclude: 이 표현이 있으면 그 relation 은 감지하지 않음
       //   question.wh: 의문사. '어떤 식물의…' 처럼 평서문에도 쓰이므로 문장이 '다' 로 끝나지 않을 때만 질문으로 본다
       MARKERS: Object.freeze({
-        question: Object.freeze({ start: [], contains: ['물을 수 있', '묻는다', '묻고 싶다'], end: ['까', '는가', '인가', '인가요', '?'], wh: ['왜', '어떻게', '누가', '무엇', '어떤'] }),
+        question: Object.freeze({ start: [], contains: ['물을 수 있', '묻는다', '묻고 싶다'], end: ['까', '는가', '인가', '인가요', '?'], wh: ['왜', '어떻게', '누가', '무엇', '어떤'], whWords: ['왜', '어떻게', '누가', '누구', '무엇', '무슨', '어떤', '언제', '어디', '얼마'] }),   // whWords: 공유 단어로 세지 않는 의문사
         contrast: Object.freeze({ start: ['그러나', '하지만', '반면', '오히려', '그럼에도', '대신', '그런데'], contains: [], end: [] }),
-        contrastWeak: Object.freeze({ start: [], contains: ['아니다', '아니라', '않는다', '않다', '같지 않', '지 못한다', '어렵다', '는 없다', '필요는 없'], end: [], exclude: ['뿐 아니라'] }),   // exclude: '~뿐 아니라' 는 반박이 아니라 확장
+        contrastWeak: Object.freeze({ start: [], contains: ['아니다', '아니라', '같지 않', '지 못한다', '어렵다', '는 없다', '필요는 없'], end: [], exclude: ['뿐 아니라', '뿐만 아니라', '만이 아니라', '만 아니라'] }),   // exclude: '~뿐/만 아니라' 는 반박이 아니라 확장
+        negation: Object.freeze({ start: [], contains: ['않는다', '않다', '않았다'], end: [] }),   // 단순 부정: NEGATION_MIN_SHARED 조건을 만족할 때만 약한 대조
+        // 재정의 / 확장: 'A 가 아니라 B 이기도 하다', 'A 가 아니라 B 도 / 또한' → contrast 가 아니다 (contrastWeak 를 끈다; expansion 은 원래 규칙대로)
+        reframe: Object.freeze({ start: [], contains: [], end: [], patterns: ['아니라.*(이기도|기도 하|또한|역시)', '아니라\\s.*\\S도\\s'] }),
         cause: Object.freeze({ start: [], contains: ['때문', '원인', '이유', '므로'], end: [] }),
         consequence: Object.freeze({ start: ['따라서', '그래서', '그러므로', '결국'], contains: ['결과', '결국', '게 된다', '게 만든다'], end: [] }),
       }),

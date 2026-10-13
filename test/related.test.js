@@ -191,4 +191,151 @@ test('diversity: 첫 related 는 최고 relevance / 비슷한 문장은 penalty 
   assert.deepStrictEqual(run(0.35, []), []);
   assert.deepStrictEqual(div.map((x) => x.score), [50, 30, 29]);                                     // 기존 relevance score 필드는 바뀌지 않는다
 });
+// ── context progression (실험) ──
+test('context: 방향성 marker bonus / redundancy penalty / weight 0 이면 기존 순서 / selected<new · 원문 · deterministic', () => {
+  const CTX = require('../src/config.js').CONTEXT, idf = Rel.makeIdf([]);
+  const conn = (a, b) => Rel.connectionScore(Rel.analyzeContext(a, CTX), Rel.analyzeContext(b, CTX), Rel.textSimilarity(a, b, idf), CTX);
+  const A = '빠르게 자라는 능력은 장점이기도 하고 문제로 불리기도 한다.', B = '그러나 빠르게 자라는 능력을 곧 피해라고 단정할 수는 없다';
+  assert.ok(conn(A, B).contrastBonus === CTX.CONTRAST_BONUS && conn(B, A).contrastBonus === 0, 'A → 그러나 B 방향에만 contrast');
+  const Q = '관리의 성공을 단순히 개체 수 감소만으로 판단할 수 있을까.', R = '관리의 성공은 제거한 자리에 무엇이 자라는지로 판단한다';
+  assert.ok(conn(Q, R).questionBonus > conn(R, Q).questionBonus, '질문 → 응답 방향이 더 높다');
+  const C = '확산의 원인을 식물의 번식력만으로 설명하기는 어렵다.', D = '따라서 확산의 책임을 식물에게만 돌리기 어렵다';
+  assert.ok(conn(C, D).consequenceBonus > 0 && conn(D, C).consequenceBonus === 0);
+  assert.ok(conn(A, A).redundancyPenalty > 0 && conn(A, A).expansionBonus === 0, '같은 문장 반복에는 redundancy penalty');
+  assert.strictEqual(conn('식물은 국경을 모른다', '바람이 분다').contextProgressionScore, 0, '주제 연결이 없으면 marker 만으로 bonus 없음');
+  const zero = Object.assign({}, CTX); for (const k of Object.keys(zero)) if (/_BONUS$|_WEIGHT$/.test(k)) zero[k] = 0;
+  const t = require('../src/test-fixture.js').buildFixture({ nodeMode: 'measured' }).tree, nodes = [...t.nodes.values()].filter((n) => n.parentId), corpus = Rel.corpusOf(t);
+  let changed = 0;
+  nodes.forEach((sel, i) => {
+    const nn = nodes[(i * 13 + 5) % nodes.length]; if (nn === sel) return;
+    nn.deleted = true;   // new 는 아직 tree 에 없는 문장처럼
+    const rel = Rel.findDiverseRelated({ tree: t, selectedNodeId: sel.id, newSentence: nn.text, count: 3, weight: 0.35, seeds: Seeds.byId });
+    const go = (context) => Rel.composeOutput({ relatedSentences: rel, corpus, selectedSentence: { id: sel.id, text: sel.text }, newSentence: { text: nn.text }, context });
+    const base = go(undefined), off = go(zero), on = go(CTX), roles = (c) => c.debug.map((d) => d.role).join();
+    nn.deleted = false;
+    assert.strictEqual(roles(off), roles(base), 'weight 0 = 기존 순서'); assert.strictEqual(off.ordering.score, base.ordering.score);
+    assert.ok(roles(on).indexOf('selected') < roles(on).indexOf('new'), roles(on));
+    assert.deepStrictEqual(on.sentences.slice().sort(), base.sentences.slice().sort());   // 원문 그대로, 순서만
+    assert.strictEqual(roles(on), roles(go(CTX)));                                       // deterministic
+    assert.ok(on.ordering.transitions.every((x) => x.score === x.connectionScore && 'redundancyPenalty' in x && 'perspectiveShiftBonus' in x));
+    assert.ok(!/semantic|Bonus|redundancy|connection/.test(on.text));
+    if (roles(on) !== roles(base)) changed++;
+  });
+  assert.ok(changed > 0, 'context 를 켜면 일부 순서는 바뀐다');
+});
+// ── duplicate suppression ──
+test('duplicate: selected / new / 이미 뽑힌 related 와 같은 text 제외 / near duplicate 강한 감점 / 일반 유사 문장은 선택 가능 / print 원문 그대로', () => {
+  const CFG = require('../src/config.js'), Print = require('../src/print.js');
+  const mk = (id, text, score) => ({ id, text, score, seedId: 'seed-ragweed' });
+  const S = '침입이라는 단어는 식물보다 우리의 시선을 먼저 설명한다.', N = '빠른 확산은 그 자체로 피해를 의미하지 않는다.';
+  const cands = [mk('s', S + ' ', 90), mk('n', ' ' + N, 80), mk('a', '생태계교란종이라는 명칭은 과학적 분류이면서 사회적 메시지이기도 하다.', 50), mk('a2', '생태계교란종이라는 명칭은 과학적 분류이면서 사회적 메시지이기도 하다.', 49),
+    mk('a3', '생태계교란종이라는 명칭은 과학적 분류이면서 사회적 메시지이기도 하다', 48), mk('b', '문제종이라는 명칭은 과학적 분류이면서 사회적 판단이기도 하다', 47), mk('c', '바람이 불면 씨앗이 멀리 날아간다', 20)];
+  const idf = Rel.makeIdf(cands.map((x) => x.text));
+  const run = (c, extra) => Rel.selectDiverseRelated(Object.assign({ candidates: c || cands, count: 3, weight: 0, idf, selectedText: S, newText: N,
+    nearDuplicateThreshold: CFG.NEAR_DUPLICATE_THRESHOLD, nearDuplicatePenalty: CFG.NEAR_DUPLICATE_PENALTY }, extra));
+  const r = run();
+  assert.deepStrictEqual(r.map((x) => x.id), ['a', 'b', 'c'], r.map((x) => x.id).join());   // s / n (trim 후 같음), a2 (exact), a3 (마침표만 다름 → near dup) 제외, b (sim>40 이지만 < 95) 는 선택
+  assert.ok(Rel.textSimilarity(cands[2].text, cands[5].text, idf) > 40);
+  const nd = run([cands[2], cands[4]], { count: 2 })[1];                                       // 후보가 near dup 뿐이면 남지만 강하게 감점
+  assert.strictEqual(nd.id, 'a3'); assert.strictEqual(nd.diversity.nearDuplicatePenalty, CFG.NEAR_DUPLICATE_PENALTY); assert.strictEqual(nd.diversity.nearDuplicate.to, 'a');
+  assert.strictEqual(nd.diversity.adjusted, 48 - CFG.NEAR_DUPLICATE_PENALTY);
+  assert.strictEqual(run([mk('x', S.replace('.', ''), 60), cands[6]], { count: 1 })[0].id, 'c');   // selected 의 near dup 도 감점
+  assert.deepStrictEqual(run().map((x) => x.text), r.map((x) => x.text));                       // deterministic
+  // 실제 흐름: new 원본 node 가 tree 에 있어도 (테스트 harness) 자기복제가 related 로 들어오지 않는다
+  const t = require('../src/test-fixture.js').buildFixture({ nodeMode: 'measured' }).tree, nodes = [...t.nodes.values()].filter((n) => n.parentId), corpus = Rel.corpusOf(t);
+  nodes.forEach((sel, i) => {
+    const NEWQ = nodes[(i * 7 + 3) % nodes.length].text;
+    const go = () => { const rel = Rel.findDiverseRelated({ tree: t, selectedNodeId: sel.id, newSentence: NEWQ, count: 3, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId,
+      nearDuplicateThreshold: CFG.NEAR_DUPLICATE_THRESHOLD, nearDuplicatePenalty: CFG.NEAR_DUPLICATE_PENALTY });
+      return { rel, out: Rel.composeOutput({ relatedSentences: rel, corpus, selectedSentence: { id: sel.id, text: sel.text }, newSentence: { text: NEWQ }, context: CFG.CONTEXT }) }; };
+    const { rel, out } = go(), texts = rel.map((x) => x.text.trim());
+    assert.ok(!texts.includes(NEWQ.trim()) && !texts.includes(sel.text.trim()) && new Set(texts).size === texts.length, i + '');
+    assert.strictEqual(out.debug.map((d) => d.role).join(), go().out.debug.map((d) => d.role).join());   // context ordering deterministic
+    const pd = Print.buildPrintData(out, CFG.SITE_TITLE);
+    assert.deepStrictEqual(pd.sentences.slice().sort(), rel.map((x) => x.text).concat([sel.text, NEWQ]).sort());   // 원문 그대로
+  });
+});
+// ── relation reranking (후보 선택 단계, 약하게) ──
+{
+  const CFG = require('../src/config.js'), R = require('../src/related-sentences.js');
+  const REL = CFG.RELATION, base = { count: 3, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId, nearDuplicateThreshold: CFG.NEAR_DUPLICATE_THRESHOLD, nearDuplicatePenalty: CFG.NEAR_DUPLICATE_PENALTY, context: CFG.CONTEXT };
+  const rt = mk(), A = add(rt, IDS[0], '외래 식물은 도시의 빈터에서 자란다');
+  const neutral = add(rt, IDS[1], '빈터의 식물은 관리 대상이 된다'), contra = add(rt, IDS[1], '그러나 빈터의 식물은 관리 대상이 아니다');
+  add(rt, IDS[2], '외래 식물의 씨앗은 바람을 타고 빈터로 온다'); add(rt, IDS[3], '관리 대상이 된 빈터의 식물은 결국 제거된다');
+  const nearDup = add(rt, IDS[3], '빈터의 식물을 관리해야 할까');
+  const NEWQ = '빈터의 식물을 관리해야 할까?', q = Object.assign({ tree: rt, selectedNodeId: A, newSentence: NEWQ }, base);
+
+  test('relation: semantic 이 비슷한 후보 중 관계(대조/질문→응답)가 있는 문장이 위로 / relation 끄면 기존 순서', () => {
+    const b = R.findDiverseRelated(Object.assign({}, q, { count: 5 })).map((x) => x.id), e = R.findDiverseRelated(Object.assign({}, q, { count: 5, relation: REL }));
+    const ei = e.map((x) => x.id), c = e.find((x) => x.id === contra);
+    assert.ok(b.indexOf(neutral) < b.indexOf(contra), '기존: 동점이면 id 순');
+    assert.ok(ei.indexOf(contra) < ei.indexOf(neutral), '실험: 대조 문장이 위');
+    assert.ok(c.relationSignals.includes('contrast') && c.relationSignals.includes('question') && c.relationFrom === 'new');
+    assert.deepStrictEqual(R.findDiverseRelated(Object.assign({}, q, { relation: Object.assign({}, REL, { ENABLED: false }) })).map((x) => x.id), R.findDiverseRelated(q).map((x) => x.id));
+  });
+
+  test('relation: redundancy 는 relation 과 분리 — near duplicate 는 relation 0 + 강한 감점으로 선택되지 않음 / finalCandidateScore 구조', () => {
+    const e = R.findDiverseRelated(Object.assign({}, q, { relation: REL }));
+    assert.ok(!e.some((x) => x.id === nearDup));
+    const all = R.findDiverseRelated(Object.assign({}, q, { relation: REL, count: 10 })), nd = all.find((x) => x.id === nearDup);
+    assert.strictEqual(nd.relationScore, 0); assert.ok(nd.diversity.nearDuplicate && nd.diversity.redundancyPenalty >= CFG.NEAR_DUPLICATE_PENALTY);
+    for (const x of all) assert.ok(Math.abs(x.diversity.finalCandidateScore - (x.semanticScore + x.sameTreeBonus + x.treeDistanceBonus + x.relationScore - x.diversity.redundancyPenalty)) < 0.02, 'final = sem + tree + relation − redundancy');
+  });
+
+  const { buildFixture } = require('../src/test-fixture.js'), ft = buildFixture({ nodeMode: 'measured' }).tree;
+  const fsel = [...ft.nodes.values()].filter((n) => n.parentId).filter((_, i) => i % 5 === 0);
+  const FNEW = ['왜 어떤 식물만 침입종이라고 불릴까?', '그래서 우리는 그 식물을 제거하기 시작했다.', '하지만 모든 외래 식물이 해로운 것은 아니다.', '이 풀은 도로를 따라 번졌다.'];
+  test('relation: semantic 이 낮은 후보는 marker 만으로 올라오지 않음 (gate / 상한) — 실제 테스트 문장 80 query', () => {
+    for (const s of fsel) for (const nw of FNEW) {
+      const fq = Object.assign({ tree: ft, selectedNodeId: s.id, newSentence: nw }, base);
+      const pool = R.findRelatedSentences({ tree: ft, selectedNodeId: s.id, newSentence: nw, limit: Infinity });
+      const e = R.findDiverseRelated(Object.assign({}, fq, { relation: REL, count: REL.POOL_SIZE }));
+      for (const x of e) {
+        if (x.semanticScore < REL.MIN_SEMANTIC) assert.strictEqual(x.relationScore, 0, 'gate: ' + x.text);
+        assert.ok(x.relationScore <= REL.MAX_BONUS + 1e-9 && x.relationScore <= x.semanticScore * REL.MAX_SEMANTIC_RATIO + 0.01, '상한');
+      }
+      const poolIds = new Set(pool.slice(0, REL.POOL_SIZE).map((x) => x.id));
+      for (const x of R.findDiverseRelated(Object.assign({}, fq, { relation: REL }))) assert.ok(poolIds.has(x.id), '1단계 후보군 밖 문장은 선택되지 않음');
+      const top0 = R.findDiverseRelated(Object.assign({}, fq, { relation: REL, weight: 0, count: 1 }))[0], bTop = pool[0];   // diversity 를 끄면 1위 변경은 relation 상한 안에서만
+      assert.ok(top0.score >= bTop.score - REL.MAX_BONUS - 1e-9, 'relation 은 MAX_BONUS 이내의 차이만 뒤집는다');
+    }
+  });
+
+  test('relation: 최종 ordering 은 그대로 — selected < new hard constraint / related 3 은 실험 선택 결과', () => {
+    for (const s of fsel.slice(0, 8)) for (const nw of FNEW) {
+      const rel = R.findDiverseRelated(Object.assign({ tree: ft, selectedNodeId: s.id, newSentence: nw }, base, { relation: REL }));
+      const out = R.composeOutput({ relatedSentences: rel, relatedCount: 3, corpus: R.corpusOf(ft), selectedSentence: { id: s.id, text: s.text }, newSentence: { text: nw }, context: CFG.CONTEXT });
+      const roles = out.debug.map((d) => d.role);
+      assert.ok(roles.indexOf('selected') < roles.indexOf('new'));
+      assert.deepStrictEqual(out.debug.filter((d) => d.role.startsWith('related')).map((d) => d.id).sort(), rel.map((x) => x.id).sort());
+      assert.ok(out.debug.filter((d) => d.role.startsWith('related')).every((d) => typeof d.relationScore === 'number' && Array.isArray(d.relationSignals)), 'debug 에 relation 정보');
+    }
+  });
+}
+
+// ── 관계 판정 정확도 (후보 선택 / 최종 ordering 공통 connectionScore) ──
+{
+  const CFG = require('../src/config.js'), R = require('../src/related-sentences.js'), C = CFG.CONTEXT;
+  const conn = (a, b, sim) => R.connectionScore(R.analyzeContext(a, C), R.analyzeContext(b, C), sim, C);
+  test('질문→응답: 의문사(누구/무엇…)나 약한 공유만으로는 응답 bonus 없음 / 핵심 content word 를 다루면 계속 인식', () => {
+    assert.strictEqual(conn('사람이 옮긴 씨앗은 누구의 책임인가?', '피해를 준다는 판단에는 누구의 피해인지가 빠져 있을 수 있다.', 30).questionBonus, 0, "'누구' 일치는 근거가 아니다 (similarity 가 높아도)");
+    assert.strictEqual(conn('왜 어떤 식물만 침입종이라고 불릴까?', '어떤 방법도 쉽지 않다.', 12).questionBonus, 0, '의문사만 공유');
+    assert.strictEqual(conn('관리의 성공은 무엇으로 판단할까?', '성공이라는 단어는 무겁다.', 6).questionBonus, 0, 'content 1개 + similarity 낮음');
+    assert.strictEqual(conn('사람이 옮긴 씨앗은 누구의 책임인가?', '씨앗을 옮긴 사람에게 책임이 있다.', 20).questionBonus, C.QUESTION_BONUS, '핵심 단어 여러 개 공유 = 응답');
+    assert.strictEqual(conn('인간이 만든 환경에서 번성한 식물에게 책임을 물을 수 있을까.', '생태계 변화의 책임을 한 종에게만 돌리는 것은 쉬운 설명이다.', 12).questionBonus, C.QUESTION_BONUS, '핵심 단어 1개 + similarity 충분');
+  });
+  test("contrast: 'A 가 아니라 B 이기도 하다' / '뿐 아니라' / 같은 내용이 아닌 단순 부정은 contrast 아님", () => {
+    for (const b of ['하천은 물만 흐르는 공간이 아니라 씨앗이 이동하는 길이기도 하다.', '철도와 도로는 사람뿐 아니라 식물의 이동 속도도 바꾸었다.', '그것은 씨앗만이 아니라 흙도 옮긴다.']) {
+      assert.strictEqual(R.analyzeContext(b, C).contrastWeak, false, b);
+      assert.strictEqual(conn('씨앗은 물을 따라 이동한다.', b, 20).contrastBonus, 0, b);
+    }
+    assert.strictEqual(conn('사람이 옮긴 씨앗은 누구의 책임인가?', '국경은 사람이 만들지만 식물의 이동은 그 선을 따르지 않는다.', 15).contrastBonus, 0, '앞 문장과 다른 내용의 단순 부정');
+  });
+  test('contrast: 명확한 대조는 계속 인식 (대조 접속어 / A 가 아니라 B 다 / 같은 내용의 부정)', () => {
+    assert.strictEqual(conn('외래 식물은 해롭다.', '그러나 모든 외래 식물이 해로운 것은 아니다.', 30).contrastBonus, C.CONTRAST_BONUS);
+    assert.ok(conn('외래종은 침입자다.', '외래종은 침입자가 아니라 이주자다.', 30).contrastBonus > 0);
+    assert.ok(conn('식물은 국경을 따라 이동한다.', '식물은 국경을 따라 이동하지 않는다.', 30).contrastBonus > 0, '같은 내용(content 2개 이상 공유)의 부정');
+  });
+}
+
 console.log(`\n${passed} passed`);

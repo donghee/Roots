@@ -362,7 +362,7 @@
   /** 출력 composition (read-only: tree / 저장과 무관). selectedId 문장에 text/name 을 이을 때의 출력물. 새 문장이 tree 에 들어가기 전의 tree 로 계산해야 자기 자신이 related 로 뽑히지 않는다. */
   function composeFor(selectedId, text, name) {
     const rel = Related.findDiverseRelated({ tree, selectedNodeId: selectedId, newSentence: text, count: CFG.RELATED_OUTPUT_COUNT, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId,
-      nearDuplicateThreshold: CFG.NEAR_DUPLICATE_THRESHOLD, nearDuplicatePenalty: CFG.NEAR_DUPLICATE_PENALTY });
+      nearDuplicateThreshold: CFG.NEAR_DUPLICATE_THRESHOLD, nearDuplicatePenalty: CFG.NEAR_DUPLICATE_PENALTY, relation: CFG.RELATION, context: CFG.CONTEXT });
     const sel = tree.nodes.get(selectedId);
     const out = Related.composeOutput({ relatedSentences: rel, relatedCount: CFG.RELATED_OUTPUT_COUNT, corpus: Related.corpusOf(tree), plant: Related.plantOf(tree, selectedId, Seeds.byId),   // plant = selected 문장의 home SEED (image 경로는 SEED metadata)
       selectedSentence: { id: selectedId, text: sel.parentId ? sel.text : '', name: sel.name }, newSentence: { text, name }, context: CFG.CONTEXT });
@@ -384,7 +384,7 @@
     const attr = $('#ps-attr'); attr.textContent = printData.attributionText; attr.hidden = !printData.attributionText;   // 이름이 없으면 영역 자체를 숨긴다
     // 개발 UI: debugData + related 출처
     const o = debugData.ordering;
-    $('#pv-debug').textContent = (out.plant ? 'plant: ' + out.plant.name + ' (' + out.plant.seedId + ')\n\n' : '') + out.debug.map((d, i) => (i + 1) + '. [' + d.role + (d.seedName ? ' / ' + d.seedName : '') + (d.score != null ? ' / related score ' + d.score : '') + (d.diversity ? ' · sim↔prev ' + d.diversity.maxSimilarity + ' → penalty ' + d.diversity.penalty + (d.diversity.nearDuplicate ? ' · near-dup ' + d.diversity.nearDuplicate.similarity + '↔' + d.diversity.nearDuplicate.to + ' −' + d.diversity.nearDuplicatePenalty : '') + ' → adjusted ' + d.diversity.adjusted : '') + ']').join('\n')
+    $('#pv-debug').textContent = (out.plant ? 'plant: ' + out.plant.name + ' (' + out.plant.seedId + ')\n\n' : '') + out.debug.map((d, i) => (i + 1) + '. [' + d.role + (d.seedName ? ' / ' + d.seedName : '') + (d.score != null ? ' / sem ' + d.semanticScore + ' +tree ' + d.sameTreeBonus + ' +dist ' + d.treeDistanceBonus + ' +relation ' + (d.relationScore || 0) + (d.relationSignals && d.relationSignals.length ? ' (' + d.relationSignals.join('/') + ' ← ' + d.relationFrom + ')' : '') + (d.diversity ? ' −redundancy ' + d.diversity.redundancyPenalty + ' = final ' + d.diversity.finalCandidateScore : '') : '') + (d.diversity ? ' · sim↔prev ' + d.diversity.maxSimilarity + ' → penalty ' + d.diversity.penalty + (d.diversity.nearDuplicate ? ' · near-dup ' + d.diversity.nearDuplicate.similarity + '↔' + d.diversity.nearDuplicate.to + ' −' + d.diversity.nearDuplicatePenalty : '') + ' → adjusted ' + d.diversity.adjusted : '') + ']').join('\n')
       + '\n\n' + debugData.transitions.map((t) => t.from + ' → ' + t.to + ' : ' + t.connectionScore + '  (semantic ' + t.semanticScore
         + (t.questionBonus ? ' +question ' + t.questionBonus : '') + (t.contrastBonus ? ' +contrast ' + t.contrastBonus : '') + (t.causeBonus ? ' +cause ' + t.causeBonus : '')
         + (t.consequenceBonus ? ' +consequence ' + t.consequenceBonus : '') + (t.expansionBonus ? ' +expansion ' + t.expansionBonus : '')
