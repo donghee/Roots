@@ -47,6 +47,20 @@
   #viewport { width: 100%; height: 100%; overflow: auto; display: flex; background: var(--canvas-bg); }
   #logo { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none; user-select: none;
           font: 600 22px/1.2 var(--font); color: var(--ui-ink); letter-spacing: .02em; white-space: nowrap; }
+  /* 안내 문구: #stage 위에 고정된 overlay (world 좌표 / 스크롤과 무관). top 은 app.js 가 SEED 아이콘의 실제 화면 Y 에 맞춰 넣는다 */
+  #seed-hint { position: absolute; left: 20px; top: 0; transform: translateY(-50%); z-index: 2; pointer-events: none; user-select: none;
+               font: 400 12px/1.3 var(--font); color: #000; white-space: nowrap; background: #fff; padding: 2px 4px; border: 0; box-shadow: none; }   /* 흰 배경: SEED / branch 와 겹쳐도 읽히게 */
+  #seed-hint .hint-label { font-weight: 700; }
+  #seed-hint[hidden] { display: none; }
+  /* 서버 장애 안내: 화면 상단 고정 한 줄 (로고 위 빈 영역). 흰 배경 / 검은 글씨 / border·shadow 없음 / 닫기 버튼 없음 / 클릭 통과 */
+  /* wrapper = #stage 전체 폭의 투명 clip 한 줄 (top 4px 유지). 내부 text 만 CSS animation 으로 오른쪽 바깥 → 왼쪽 바깥 이동 (JS timer 없음).
+     이동 거리는 text 가 아니라 wrapper 폭(100cqw; 미지원 브라우저는 100vw) 기준: 시작 = text 왼쪽 끝이 wrapper 오른쪽 끝, 끝 = -100%(text 전체가 왼쪽 바깥) */
+  #server-status { position: absolute; top: 4px; left: 0; right: 0; z-index: 4; overflow: hidden; text-align: left; container-type: inline-size;
+                   font: 400 13px/1.3 var(--font); color: #000; border: 0; box-shadow: none; pointer-events: none; user-select: none; }
+  #server-status .server-status-text { display: inline-block; white-space: nowrap; background: #fff; padding: 2px 10px; animation: server-status-flow 15s linear infinite; }   /* 속도: duration */
+  @keyframes server-status-flow { from { transform: translateX(100vw); transform: translateX(100cqw); } to { transform: translateX(-100%); } }
+  @media (prefers-reduced-motion: reduce) { #server-status { text-align: center; } #server-status .server-status-text { animation: none; transform: none; } }   /* 정적 표시 (가운데) */
+  #server-status[hidden] { display: none; }
   #server-indicator { position: absolute; top: 20px; right: 28px; z-index: 2; width: 40px; height: 40px; color: var(--ui-ink); pointer-events: none; }
   #stage.drawer-open #server-indicator { right: calc(var(--drawer-w, 380px) + 28px); }   /* drawer 가 sun 을 가리지 않도록 위치만 이동 (layout 무영향) */
   /* 오른쪽 정보 drawer: 오른쪽에 고정, viewport 높이 전체, 내용이 길면 내부 스크롤. 흰 배경 + 얇은 경계선, 그림자 없음 */
@@ -68,8 +82,7 @@
   #groundArea .dot, #groundDots .dot { fill: var(--line); }
   #tree { flex: none; margin: auto auto 0 auto; display: block; }
   .branch { fill: none; stroke: var(--line); stroke-width: var(--branch-w, 1); stroke-linecap: round; }   /* 굵기는 config BRANCH_STROKE_WIDTH */
-  .seed-icon { fill: var(--seed); stroke: none; }
-  .node.seed.target .seed-icon { fill: var(--target); }
+  .seed-icon { fill: var(--ui-ink); stroke: none; }   /* 항상 검정(라이트 모드에서 --ui-ink = #000). hover / 선택 색 변화 없음 */
   .node.seed text.t { text-decoration: none; }
   .branch.deleted { /* soft-deleted 흔적: 기본은 일반 가지와 같게 표시 (SHOW_DELETED_BRANCH). 흐리게 하려면 여기서 */ }
   /* 손가락 커서: macOS 기본 pointing-hand(30×32) 이미지를 2배(60×64)로 쓴다. 문장 위, 빈 화면 위, 드래그 중 모두 동일. hotspot = 집게손가락 끝 (13,8)×2 */
@@ -202,6 +215,8 @@
 
 <div id="stage">
   <main id="viewport"><svg id="tree" xmlns="http://www.w3.org/2000/svg"></svg></main>
+  <div id="seed-hint" hidden></div>
+  <div id="server-status" role="status" aria-live="polite" hidden></div>   <!-- 서버 장애 시에만 표시. 문구는 config UI_TEXT.SERVER_DOWN -->
   <div id="logo"></div>   <!-- 문구는 config SITE_TITLE (출력물과 공유) -->
   <div id="server-indicator" aria-label="서버 사용량" role="img"></div>
   <!-- SEED 정보 drawer: stage 위에 떠 있는 overlay (TREE canvas / 스크롤 / layout 과 무관). 내용은 src/seeds.js 데이터 -->
@@ -254,6 +269,7 @@
 <script src="src/forest.js"></script>
 <script src="src/layout.js"></script>
 <script src="src/seeds.js"></script>
+<script src="src/seed-icon.js"></script>
 <script src="src/seed-drawer.js"></script>
 <script src="src/viewport.js"></script>
 <script src="src/notice.js"></script>
@@ -262,6 +278,7 @@
 <script src="src/print-render.js"></script>
 <script src="src/test-sentences.js"></script>
 <script src="src/test-fixture.js"></script>
+<script src="src/tree-repository.js"></script>
 <script src="src/app.js"></script>
 </body>
 </html>

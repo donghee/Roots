@@ -1,2 +1,6 @@
 exports/prints/*
 !exports/prints/.gitkeep
+
+data/*.db
+data/*.db-shm
+data/*.db-wal

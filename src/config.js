@@ -89,9 +89,9 @@
     // ── 시각 표현 (렌더링 전용: 노드 좌표 / 충돌 / solver 에는 영향 없음) ──
     BRANCH_STROKE_WIDTH: 0.6,   // branch / trunk 선 굵기(px). 이전 1.6 → 1 → 0.8 → 0.4 → 0.6
     GROUND_STROKE_WIDTH: 1,     // 가로 기준선 굵기(px). 이전 1
-    SEED_DISPLAY: 'icon+text',  // 'icon' | 'icon+text' | 'text' — SEED 는 일반 문장 노드와 다른 별도 렌더 경로를 쓴다 (이름은 SEED 데이터에서 온다)
-    SEED_ICON_SIZE: 24,         // 씨앗(물방울) 아이콘 높이(px)
-    SEED_ICON_GAP: 6,           // 가로 기준선과 아이콘 꼭대기 사이 간격(px)
+    SEED_DISPLAY: 'icon',       // 'icon' | 'icon+text' | 'text' — TREE 화면의 SEED 표시. 'icon' 이면 이름 label 요소 자체를 렌더하지 않는다 (이름은 SEED 데이터에 그대로 있고 drawer / 출력물에서 쓴다)
+    SEED_ICON_SIZE: 36,         // 씨앗(물방울) 아이콘 높이(px)
+    SEED_ICON_GAP: 36,          // 가로 기준선과 아이콘 꼭대기 사이 간격(px)
     SEED_LABEL_GAP: 4,          // 아이콘 아래 라벨(icon+text / text 모드) 간격(px)
     BRANCH_ORIGIN_OFFSET: 0,    // SEED 의 공통 분기점 높이: SEED 바닥(y) 기준 오프셋(px). 낮을수록(음수) 첫 문장과의 세로 거리가 커진다
     TRUNK_ABOVE_GROUND: 24,     // 가로선에서 공통 분기점까지 trunk 가 가로선 위로 올라가는 높이(px)
@@ -149,15 +149,68 @@
 
     // ── 출력 composition ──
     RELATED_OUTPUT_COUNT: 3,
+    // near duplicate: selected / new / 이미 뽑힌 related 와 similarity(0..100) ≥ THRESHOLD 이면 adjusted 에서 PENALTY 를 뺀다.
+    //   TEST_SENTENCES 의 서로 다른 문장 쌍 최대 similarity ≈ 40.5 → 95 이상은 마침표·조사만 다른 사실상 같은 문장뿐.
+    //   PENALTY 100 은 relevance(대개 10..60) 보다 커서 다른 후보가 있으면 사실상 제외되지만, 후보가 없을 때는 남는다 (hard exclude 아님).
+    NEAR_DUPLICATE_THRESHOLD: 95,
+    NEAR_DUPLICATE_PENALTY: 100,
     RELATED_DIVERSITY_WEIGHT: 0.35,   // related 선택 시 adjusted = relevance − (이미 뽑힌 related 와의 최대 유사도 0..100) × 이 값. 0 이면 단순 top-N    // 최종 출력에 쓰는 관련 문장 수 (related 1..N → selected → new)
+
+    // ── 출력 순서: context progression (실험) ──
+    //   connectionScore(A→B) = semanticScore(0..100, 대칭) + contextProgressionScore(A→B, 방향성) − redundancyPenalty
+    //   semantic 이 기본이고 context 는 방향만 조금 조정한다 (문장 쌍 similarity 중앙값 ≈ 2, p75 ≈ 13 기준으로 작은 값).
+    //   bonus / weight 를 모두 0 으로 하면 기존 coherence 순서와 같다.
+    CONTEXT: Object.freeze({
+      QUESTION_BONUS: 3,          // A 가 질문 → B 가 응답(질문 아님). 반대(주장 → 질문)는 × QUESTION_RAISE_RATIO
+      QUESTION_RAISE_RATIO: 0.5,
+      CONTRAST_BONUS: 3,          // B 가 대조 marker 로 시작. B 에만 부정/반박 어미가 있으면 × CONTRAST_WEAK_RATIO
+      CONTRAST_WEAK_RATIO: 0.5,
+      CAUSE_BONUS: 2,             // B 가 원인/이유를 말함 (A 에는 cause marker 없음)
+      CONSEQUENCE_BONUS: 2,       // B 가 결과 marker 를 가짐 (A 에는 없음)
+      EXPANSION_BONUS: 3,         // similarity 가 중간 + 공유 단어 있음 + B 에 새 단어가 충분 + redundancy 없음
+      PERSPECTIVE_SHIFT_BONUS: 2, // 공유 단어로 주제를 유지하면서 keyword group 이 다른 group 으로 이동
+      REDUNDANCY_WEIGHT: 0.6,     // redundancyPenalty = max(0, similarity − REDUNDANCY_THRESHOLD) × 이 값
+      REDUNDANCY_THRESHOLD: 45,
+      LINK_MIN_SIMILARITY: 5,     // 모든 context bonus 는 주제 연결(similarity ≥ 이 값)이 있을 때만 — marker 만으로 무관한 문장을 끌어오지 않는다
+      EXPANSION_RANGE: Object.freeze([8, 15, 30, 45]),   // similarity 사다리꼴: 8 에서 0 → 15..30 에서 1 → 45 에서 0
+      EXPANSION_MIN_NOVELTY: 0.4, // B 의 단어 중 A 에 없는 단어 비율
+
+      // discourse marker (문자열 그대로 비교; 형태소 분석 없음)
+      //   start: 문장 첫 어절, contains: 문장 어디든, end: 문장 끝(마침표 제외), exclude: 이 표현이 있으면 그 relation 은 감지하지 않음
+      //   question.wh: 의문사. '어떤 식물의…' 처럼 평서문에도 쓰이므로 문장이 '다' 로 끝나지 않을 때만 질문으로 본다
+      MARKERS: Object.freeze({
+        question: Object.freeze({ start: [], contains: ['물을 수 있', '묻는다', '묻고 싶다'], end: ['까', '는가', '인가', '인가요', '?'], wh: ['왜', '어떻게', '누가', '무엇', '어떤'] }),
+        contrast: Object.freeze({ start: ['그러나', '하지만', '반면', '오히려', '그럼에도', '대신', '그런데'], contains: [], end: [] }),
+        contrastWeak: Object.freeze({ start: [], contains: ['아니다', '아니라', '않는다', '않다', '같지 않', '지 못한다', '어렵다', '는 없다', '필요는 없'], end: [], exclude: ['뿐 아니라'] }),   // exclude: '~뿐 아니라' 는 반박이 아니라 확장
+        cause: Object.freeze({ start: [], contains: ['때문', '원인', '이유', '므로'], end: [] }),
+        consequence: Object.freeze({ start: ['따라서', '그래서', '그러므로', '결국'], contains: ['결과', '결국', '게 된다', '게 만든다'], end: [] }),
+      }),
+
+      // perspective group: TEST_SENTENCES 에서 자주 쓰는 개념만 (단어 시작 일치, 조사 제거 후)
+      GROUPS: Object.freeze({
+        NATURE: ['식물', '생물', '생태', '씨앗', '번식', '종'],
+        HUMAN: ['인간', '사람', '우리', '사회', '세대'],
+        MANAGEMENT: ['관리', '제거', '지정', '억제', '통제', '정책'],
+        MOVEMENT: ['이동', '유입', '확산', '정착', '도착', '퍼지', '번지'],
+        TIME: ['과거', '현재', '미래', '역사', '시간', '오래', '오늘'],
+        SPACE: ['공간', '지역', '장소', '하천', '도로', '경계', '국경', '빈터', '지도'],
+        NAMING: ['이름', '단어', '명칭', '범주', '분류', '부르'],
+      }),
+    }),
 
     // ── UI 문구 (임시: 추후 교체) ──
     UI_TEXT: Object.freeze({
       NO_SPACE: ['공간이 없습니다.', '다른 문장을 선택해 주세요.'],
       OK: '확인',
+      SEED_HINT_LABEL: 'hint.',                 // 굵게(700)
+      SEED_HINT: '씨앗을 클릭해 보세요.',          // 보통(400)
       SAVE_PRINT_FAILED: ['출력 파일을 저장하지 못했습니다.'],
       SAVE_PRINT_OK: '출력 기록을 저장했습니다',
+      SERVER_DOWN: '태양빛을 모으는 중... 새 문장 작성이 잠시 중단됩니다.',   // 서버 연결이 끊긴 동안 화면 상단에 표시
     }),
+
+    // ── 서버 연결 감시 (participant) ──
+    CONNECTION: Object.freeze({ CHECK_INTERVAL_MS: 4000, CHECK_TIMEOUT_MS: 2500 }),   // 정상/장애 모두 이 간격으로 GET /api/tree 확인
 
     // ── 캔버스 ────────────────────────────────────────────────
     CANVAS_MARGIN: 80,

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>관리자 — 침입의 글쓰기</title>
+<link rel="stylesheet" href="src/admin.css">
+</head>
+<body>
+<header><h1>관리자 <small>(읽기 위주 · 1차)</small></h1><a href="./">참여자 화면 →</a></header>
+
+<section id="summary" aria-label="상태 요약"><h2>상태 요약</h2><dl id="summary-list"></dl></section>
+
+<section id="sentences" aria-label="문장 관리">
+  <h2>문장 관리</h2>
+  <div class="controls">
+    <input id="s-query" type="search" placeholder="문장 / 이름 검색">
+    <select id="s-tree" aria-label="TREE 필터"></select>
+    <label><input id="s-deleted" type="checkbox"> 삭제된 문장 포함</label>
+    <span id="s-count"></span>
+  </div>
+  <table>
+    <thead><tr><th>#</th><th>id</th><th>TREE</th><th>문장</th><th>이름</th><th>상태</th><th></th></tr></thead>
+    <tbody id="s-body"></tbody>
+  </table>
+  <p id="s-empty" class="empty" hidden>표시할 문장이 없습니다.</p>
+</section>
+
+<section id="prints" aria-label="출력 기록">
+  <h2>출력 기록</h2>
+  <div class="controls"><select id="p-tree" aria-label="SEED 필터"></select><span id="p-count"></span></div>
+  <p id="p-error" class="empty" hidden></p>
+  <p id="p-empty" class="empty" hidden>출력 기록이 없습니다.</p>
+  <ul id="p-list"></ul>
+</section>
+
+<script src="src/config.js"></script>
+<script src="src/repair.js"></script>
+<script src="src/forest.js"></script>
+<script src="src/layout.js"></script>
+<script src="src/seeds.js"></script>
+<script src="src/tree-repository.js"></script>
+<script src="src/admin-data.js"></script>
+<script src="src/admin.js"></script>
+</body>
+</html>

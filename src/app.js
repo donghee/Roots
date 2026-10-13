@@ -45,24 +45,79 @@
   const newTree = () => new PlantTree({ measure, nodeMode: NODE_MODE, solver: SOLVER, seeds: Seeds.SEEDS });   // SEED 4개 (id/name 은 src/seeds.js)
 
   // ── 상태 ──────────────────────────────────────────────────────
-  let tree = load() || newTree();
+  let tree = newTree();   // 서버/localStorage 에서 불러오기 전까지의 임시 값 (boot() 가 교체한다)
   let targetId = tree.roots[0];
   let lastReport = null, movedIds = new Set(), freshIds = new Set(), lastAdded = [];
   let prevCanvas = null, frameState = null;   // frameState: camera(ox/폭/높이) — 초기화/불러오기에서만 null 로 리셋(= 다시 framing)
 
-  function load() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? PlantTree.fromJSON(JSON.parse(raw), { measure, nodeMode: NODE_MODE, solver: SOLVER }) : null;
-    } catch (e) { return null; }
+  // ── 저장 layer: 서버(SQLite) 우선, localStorage fallback (src/tree-repository.js). 비기본 변형(?nodeSize/solver/font)은 localStorage 만 쓴다 ──
+  const isDefaultVariant = NODE_MODE === 'measured' && SOLVER === CFG.INSERT_SOLVER && NODE_FONT === CFG.NODE_FONT;
+  const repo = window.PlantTreeRepository.createRepository({ storage: localStorage, storageKey: STORAGE_KEY, serverEnabled: isDefaultVariant, strictOffline: true });   // strictOffline: 서버가 확인한 TREE 만 localStorage(cache)에 쓴다
+  let booted = false, conflictPending = false;
+  const parseTree = (json) => { try { return json ? PlantTree.fromJSON(json, { measure, nodeMode: NODE_MODE, solver: SOLVER }) : null; } catch (e) { return null; } };
+  function save() {
+    if (!booted) return;
+    repo.save(tree.toJSON()).then((st) => { if (st === 'conflict') onVersionConflict(); else if (st === 'offline') { unsavedLocal = true; setOffline(true); } });
   }
-  function save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(tree.toJSON())); } catch (e) { /* ignore */ } }
+  /** 다른 화면(admin 등)이 먼저 저장했다. stale 상태는 서버를 덮어쓰지 않고, 최신 TREE 로 다시 불러온다. 입력창이 열려 있으면 닫힌 뒤에 한다. */
+  function onVersionConflict() {
+    if (dlg.open || drawer.isOpen()) { conflictPending = true; silentReload = false; return; }
+    reloadFromServer();
+  }
+  async function reloadFromServer(silent) {
+    conflictPending = false;
+    const latest = parseTree(await repo.resync());
+    if (!latest) return;
+    cancelAnim(); tree = latest; targetId = tree.roots[0]; lastAdded = []; prevCanvas = null;
+    movedIds = new Set(); freshIds = new Set(); lastReport = null;
+    render();
+    if (!silent) notice.show('다른 화면에서 TREE 가 먼저 변경되어 최신 상태를 불러왔습니다.');
+  }
+  dlg.addEventListener('close', () => { if (conflictPending) reloadFromServer(silentReload); });
+
+  // ── 서버 연결 감시 / 장애 시 read-only (participant). 서버 모드(기본 변형)에서만 동작한다 ──
+  //  장애 판단: GET /api/tree 가 연결 실패 / timeout / 5xx·비정상 응답, 또는 저장 PUT 이 같은 사유로 실패.
+  //  장애 중: 마지막 TREE 읽기 / scroll / SEED drawer 는 그대로, 새 문장 작성·저장·삭제만 차단 (입력창이 열려 있으면 내용 유지 + 저장 버튼만 비활성).
+  let offline = false, unsavedLocal = false, silentReload = false;
+  const statusEl = $('#server-status'); { const t = document.createElement('span'); t.className = 'server-status-text'; t.textContent = CFG.UI_TEXT.SERVER_DOWN; statusEl.appendChild(t); }   // 내부 text 만 CSS animation 으로 이동
+  function applyConnectionUI() {
+    statusEl.hidden = !offline;
+    $('#ed-save').disabled = offline;
+    const n = tree.nodes.get(editing);
+    $('#ed-delete').disabled = offline || !(n && n.parentId);
+  }
+  function setOffline(v) { if (offline === v) return; offline = v; applyConnectionUI(); }
+  /** 문장 작성을 시작/저장하기 직전의 연결 확인. 실패하면 false (장애 상태로 전환). */
+  async function ensureOnline() {
+    if (!isDefaultVariant) return true;
+    if (offline) return false;
+    const c = await repo.check(CFG.CONNECTION.CHECK_TIMEOUT_MS);
+    if (!c.online) { setOffline(true); return false; }
+    return true;
+  }
+  /** 복구: 서버 최신 TREE 를 state replace 로 반영(reload 없음)하고 status 를 숨긴다. version 이 같고 미저장 변경도 없으면 TREE 는 건드리지 않는다. */
+  async function recover(serverVersion) {
+    if (repo.version !== serverVersion || unsavedLocal) {
+      if (dlg.open) { conflictPending = true; silentReload = true; }   // 입력 중이면 TREE 를 바꾸지 않는다: 저장 시 기존 409 규칙이 적용되고, 창이 닫힌 뒤 최신 TREE 로 갱신
+      else { await reloadFromServer(true); if (repo.version !== serverVersion) return; }
+      unsavedLocal = false;
+    }
+    setOffline(false);
+  }
+  async function monitor() {
+    try {
+      const c = await repo.check(CFG.CONNECTION.CHECK_TIMEOUT_MS);
+      if (c.online) { if (offline) await recover(c.version); } else setOffline(true);
+    } catch (e) { /* 다음 tick 에서 재시도 */ }
+    setTimeout(monitor, CFG.CONNECTION.CHECK_INTERVAL_MS);
+  }
 
   // ── SEED 별도 렌더 경로 ───────────────────────────────────────
   // 일반 문장 노드와 완전히 분리되어 있다. 아이콘을 바꾸려면 seedIcon() 만 교체하면 된다.
   // 좌표는 아이콘 "아래 중앙"이 (0,0), 위쪽이 -y (SVG 화면 좌표). size = 아이콘 높이.
-  const seedIcon = (S) => `<path class="seed-icon" d="M0,${-S} C${0.18 * S},${-0.66 * S} ${0.38 * S},${-0.42 * S} ${0.38 * S},${-0.3 * S} ` +
-    `A${0.38 * S},${0.38 * S} 0 1 1 ${-0.38 * S},${-0.3 * S} C${-0.38 * S},${-0.42 * S} ${-0.18 * S},${-0.66 * S} 0,${-S} Z"/>`;
+  // 아이콘 path 는 src/seed-icon.js (assets/icons/seed.svg 와 같은 도형). S = 아이콘 높이, 폭은 비율대로. 아래 중앙이 (0,0).
+  const SeedIcon = window.PlantTreeSeedIcon, seedIconW = (S) => (S * SeedIcon.WIDTH) / SeedIcon.HEIGHT;
+  const seedIcon = (S) => `<path class="seed-icon" transform="translate(${-seedIconW(S) / 2},${-S}) scale(${S / SeedIcon.HEIGHT})" d="${SeedIcon.PATH}"/>`;
   const seedHasIcon = () => CFG.SEED_DISPLAY !== 'text';
   const seedHasText = () => CFG.SEED_DISPLAY !== 'icon';
   /** SEED 시각 기하 (data y, 위쪽이 +): 공통 분기점 → 가로선 → 아이콘. 모든 SEED 는 y=0 이다. */
@@ -75,7 +130,7 @@
   function seedSvg(n, g, X, Y, cls) {
     const S = CFG.SEED_ICON_SIZE, bottomY = Y(g.iconBottom);
     let s = `<g class="${cls}" data-id="${n.id}" transform="translate(${X(n.x)},${bottomY})">`;
-    const hitW = Math.max(S, seedHasText() ? n.w : 0), hitH = Y(g.bottom) - Y(g.iconTop) + 0;
+    const hitW = Math.max(seedHasIcon() ? seedIconW(S) : 0, seedHasText() ? n.w : 0), hitH = Y(g.bottom) - Y(g.iconTop) + 0;
     s += `<rect class="hit" x="${-hitW / 2}" y="${Y(g.iconTop) - bottomY}" width="${hitW}" height="${hitH}"/>`;
     if (seedHasIcon()) s += seedIcon(S);
     if (seedHasText()) s += `<text class="t seed-name" font-weight="${n.fontWeight}" x="0" y="${CFG.SEED_LABEL_GAP + CFG.LINE_HEIGHT / 2}">${esc(n.lines.join(' '))}</text>`;
@@ -209,7 +264,23 @@
     }
     prevCanvas = { ox, height, X, Y, frame: fr };
     if (withPanel) renderPanel(width, height);
+    updateSeedHint();
   }
+
+  // ── SEED 안내 문구 (UI overlay: #stage 위에 고정, SEED / TREE layout 과 무관) ──
+  // 판단과 위치 모두 실제 화면 좌표(getBoundingClientRect)로 한다: 어느 SEED 아이콘이든 #viewport 안에 (일부라도) 보이면 하나만 표시하고,
+  // Y 는 보이는 SEED 아이콘의 화면상 세로 중심에 맞춘다 (모든 SEED 는 같은 높이). 스크롤 / resize / 다시 그릴 때마다 갱신한다.
+  const seedHint = $('#seed-hint');
+  { const label = document.createElement('span'); label.className = 'hint-label'; label.textContent = CFG.UI_TEXT.SEED_HINT_LABEL;   // "hint." 만 굵게, 나머지는 보통 굵기
+    seedHint.append(label, ' ' + CFG.UI_TEXT.SEED_HINT); }
+  function updateSeedHint() {
+    const vr = viewport.getBoundingClientRect(), sr = $('#stage').getBoundingClientRect();
+    const visible = [...svg.querySelectorAll('.node.seed .seed-icon')].map((el) => el.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.right > vr.left && r.left < vr.right && r.bottom > vr.top && r.top < vr.bottom);
+    seedHint.hidden = visible.length === 0;
+    if (visible.length) seedHint.style.top = ((visible[0].top + visible[0].bottom) / 2 - sr.top) + 'px';
+  }
+  viewport.addEventListener('scroll', updateSeedHint, { passive: true });
 
   function renderPanel(width, height) {
     const t = tree.nodes.get(targetId);
@@ -255,7 +326,7 @@
   }
   renderServerIndicator({ usage: null });
 
-  window.addEventListener('resize', () => render());   // 가로선 폭 = 보이는 화면 폭
+  window.addEventListener('resize', () => { render(); updateSeedHint(); });   // 가로선 폭 = 보이는 화면 폭
 
   /** 명시적인 사용자 동작(“SEED로 이동”)에서만 호출한다. 자동 호출 금지. */
   function scrollToSeed(seedId) {
@@ -365,6 +436,7 @@
     $('#ed-delete').hidden = !CFG.SHOW_DELETE_BUTTON;
     $('#ed-delete').disabled = !n.parentId;
     $('#ed-delete').title = $('#ed-delete').disabled ? 'SEED 는 삭제할 수 없습니다' : '';
+    applyConnectionUI();
     dlg.showModal(); $('#ed-text').focus();
   }
   dlg.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener('change', () => {
@@ -393,10 +465,11 @@
   $('#ed-preview').onclick = () => {
     const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
     if (!text) { $('#ed-text').focus(); return; }
-    const rel = Related.findDiverseRelated({ tree, selectedNodeId: editing, newSentence: text, count: CFG.RELATED_OUTPUT_COUNT, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId });
+    const rel = Related.findDiverseRelated({ tree, selectedNodeId: editing, newSentence: text, count: CFG.RELATED_OUTPUT_COUNT, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId,
+      nearDuplicateThreshold: CFG.NEAR_DUPLICATE_THRESHOLD, nearDuplicatePenalty: CFG.NEAR_DUPLICATE_PENALTY });
     const sel = tree.nodes.get(editing);
     const out = Related.composeOutput({ relatedSentences: rel, relatedCount: CFG.RELATED_OUTPUT_COUNT, corpus: Related.corpusOf(tree), plant: Related.plantOf(tree, editing, Seeds.byId),   // plant = selected 문장의 home SEED (image 경로는 SEED metadata)
-      selectedSentence: { id: editing, text: sel.parentId ? sel.text : '', name: sel.name }, newSentence: { text, name } });
+      selectedSentence: { id: editing, text: sel.parentId ? sel.text : '', name: sel.name }, newSentence: { text, name }, context: CFG.CONTEXT });
     const printData = Print.buildPrintData(out, CFG.SITE_TITLE), debugData = Print.buildDebugData(out);
     lastPrint = { printData, record: Print.buildArchiveRecord({ out, title: CFG.SITE_TITLE, paperWidthMm: CFG.PRINT.PAPER_WIDTH_MM, archiveImageWidthPx: CFG.ARCHIVE_IMAGE_WIDTH_PX }) };
     // 출력 영역: printData 만 사용
@@ -409,8 +482,11 @@
     const attr = $('#ps-attr'); attr.textContent = printData.attributionText; attr.hidden = !printData.attributionText;   // 이름이 없으면 영역 자체를 숨긴다
     // 개발 UI: debugData + related 출처
     const o = debugData.ordering;
-    $('#pv-debug').textContent = (out.plant ? 'plant: ' + out.plant.name + ' (' + out.plant.seedId + ')\n\n' : '') + out.debug.map((d, i) => (i + 1) + '. [' + d.role + (d.seedName ? ' / ' + d.seedName : '') + (d.score != null ? ' / related score ' + d.score : '') + (d.diversity ? ' · sim↔prev ' + d.diversity.maxSimilarity + ' → penalty ' + d.diversity.penalty + ' → adjusted ' + d.diversity.adjusted : '') + ']').join('\n')
-      + '\n\n' + debugData.transitions.map((t) => t.from + ' → ' + t.to + ' : ' + t.score).join('\n') + '\nsequenceScore ' + o.score + ' (' + o.permutations + '개 평가 / selected→new 만족 ' + o.validPermutations + '개, ' + o.ms.toFixed(1) + 'ms)';
+    $('#pv-debug').textContent = (out.plant ? 'plant: ' + out.plant.name + ' (' + out.plant.seedId + ')\n\n' : '') + out.debug.map((d, i) => (i + 1) + '. [' + d.role + (d.seedName ? ' / ' + d.seedName : '') + (d.score != null ? ' / related score ' + d.score : '') + (d.diversity ? ' · sim↔prev ' + d.diversity.maxSimilarity + ' → penalty ' + d.diversity.penalty + (d.diversity.nearDuplicate ? ' · near-dup ' + d.diversity.nearDuplicate.similarity + '↔' + d.diversity.nearDuplicate.to + ' −' + d.diversity.nearDuplicatePenalty : '') + ' → adjusted ' + d.diversity.adjusted : '') + ']').join('\n')
+      + '\n\n' + debugData.transitions.map((t) => t.from + ' → ' + t.to + ' : ' + t.connectionScore + '  (semantic ' + t.semanticScore
+        + (t.questionBonus ? ' +question ' + t.questionBonus : '') + (t.contrastBonus ? ' +contrast ' + t.contrastBonus : '') + (t.causeBonus ? ' +cause ' + t.causeBonus : '')
+        + (t.consequenceBonus ? ' +consequence ' + t.consequenceBonus : '') + (t.expansionBonus ? ' +expansion ' + t.expansionBonus : '')
+        + (t.perspectiveShiftBonus ? ' +shift ' + t.perspectiveShiftBonus + ' ' + t.shift : '') + (t.redundancyPenalty ? ' −redundancy ' + t.redundancyPenalty : '') + ')').join('\n') + '\nsequenceScore ' + o.score + ' (' + o.permutations + '개 평가 / selected→new 만족 ' + o.validPermutations + '개, ' + o.ms.toFixed(1) + 'ms)';
     $('#pv-debug').style.whiteSpace = 'pre-wrap';
     $('#pv-status').textContent = '';
     pv.showModal();
@@ -440,7 +516,11 @@
   $('#ed-cancel').onclick = () => dlg.close();
   $('#ed-save').onclick = saveEditor;
   dlg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEditor(); } });
-  function saveEditor() {
+  let saving = false;
+  async function saveEditor() {
+    if (offline || saving) return;
+    saving = true;
+    try { if (!(await ensureOnline())) return; } finally { saving = false; }   // 실패하면 창/입력 유지, 저장만 막힘
     const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
     if (!text) { $('#ed-text').focus(); return; }
     const mode = dlg.querySelector('input[name=mode]:checked').value;
@@ -547,9 +627,10 @@
     }
     out.appendChild(ol);
     // 출력 순서 미리보기: related 1..N → selected → new (원문 그대로; debug 정보는 별도 라벨)
-    const div = window.PlantTreeRelated.findDiverseRelated({ tree, selectedNodeId: targetId, newSentence: $('#rel-new').value, count: CFG.RELATED_OUTPUT_COUNT, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId });
+    const div = window.PlantTreeRelated.findDiverseRelated({ tree, selectedNodeId: targetId, newSentence: $('#rel-new').value, count: CFG.RELATED_OUTPUT_COUNT, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId,
+      nearDuplicateThreshold: CFG.NEAR_DUPLICATE_THRESHOLD, nearDuplicatePenalty: CFG.NEAR_DUPLICATE_PENALTY });
     const comp = window.PlantTreeRelated.composeOutput({ relatedSentences: div, relatedCount: CFG.RELATED_OUTPUT_COUNT, corpus: window.PlantTreeRelated.corpusOf(tree),
-      selectedSentence: { id: targetId, text: sel.text, name: sel.name }, newSentence: { text: $('#rel-new').value, name: '' } });
+      selectedSentence: { id: targetId, text: sel.text, name: sel.name }, newSentence: { text: $('#rel-new').value, name: '' }, context: CFG.CONTEXT });
     const cl = $('#rel-compose ol'); cl.textContent = '';
     comp.sentences.forEach((text, i) => {
       const li = document.createElement('li'), d = comp.debug[i];
@@ -560,11 +641,12 @@
     $('#rel-compose').hidden = false;
   };
 
-  svg.addEventListener('click', (e) => {
+  svg.addEventListener('click', async (e) => {
     const g = e.target.closest('.node');
     if (!g) return;
     const n = tree.nodes.get(g.dataset.id);
     if (n && !n.parentId) { drawer.open(n.id); targetId = n.id; render(); return; }   // SEED: 문장 입력창이 아니라 식물 정보 drawer (targetId = 개발 패널 버튼의 대상)
+    if (!(await ensureOnline())) return;   // 장애 중에는 새 문장 작성을 시작하지 않는다 (상단 status 가 이유를 알려 준다)
     openEditor(g.dataset.id);
   });
 
@@ -575,6 +657,7 @@
   $('#panel').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-act]'); if (!btn) return;
     const n = +btn.dataset.n || 1;
+    if (offline && !['center', 'export'].includes(btn.dataset.act)) return;   // 장애 중 개발 패널의 TREE 변경 버튼도 차단
     switch (btn.dataset.act) {
       case 'add': addMany(targetId, n); break;
       case 'seed-child': targetId = tree.rootOf(targetId) || tree.roots[0]; addMany(targetId, 1); break;
@@ -631,6 +714,13 @@
   // 외부(테스트/콘솔)에서 접근 가능하게
   window.plantTreeLab = { nodeMode: NODE_MODE, solver: SOLVER, get tree() { return tree; }, render, addMany, demoDense };
 
-  render();
-  frameInitial();
+  async function boot() {
+    try { const r = await repo.load(); tree = parseTree(r.tree) || newTree(); } catch (e) { tree = newTree(); }
+    targetId = tree.roots[0];
+    booted = true;
+    render();
+    frameInitial();
+    if (isDefaultVariant) { if (repo.version === null) setOffline(true); setTimeout(monitor, CFG.CONNECTION.CHECK_INTERVAL_MS); }   // 서버 없이 시작해도 localStorage cache 로 읽기 전용 표시
+  }
+  boot();
 })();
