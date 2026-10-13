@@ -18,7 +18,7 @@
 
   // ── 타이포그래피: config.js 가 유일한 원본. 측정(canvas)과 렌더링(SVG)이 같은 값을 쓴다 ──
   document.documentElement.style.setProperty('--font', CFG.FONT_FAMILY);
-  $('#logo').textContent = CFG.SITE_TITLE;   // 브라우저 상단 로고 = 출력물 제목 (같은 config 값)
+  $('#logo').textContent = CFG.HEADER_TITLE;   // 화면 상단 타이틀 (출력물 제목 SITE_TITLE 과는 별개 값)
   svg.style.fontFamily = NODE_FONT_FAMILY;   // 문장 node 글꼴 (UI/로고는 --font)
   svg.style.fontSize = CFG.FONT_SIZE + 'px';
 
@@ -236,9 +236,17 @@
       `<circle class="dot" cx="${dgx / 2}" cy="${dgy / 2}" r="${CFG.GROUND_DOT_RADIUS}" fill-opacity="${CFG.GROUND_DOT_OPACITY}"/></pattern></defs>` +
       `<rect id="groundArea" x="0" y="${gy + 0.5}" width="${width}" height="${Math.max(0, height - gy - 0.5)}" fill="url(#groundDots)"/>` +
       `<line id="ground" x1="0" x2="${width}" y1="${gy + 0.5}" y2="${gy + 0.5}"/>`;
+    // idle sway 용 시각 grouping: TREE(SEED 하나) 별로 branch 층 / node 층을 각각 <g class="sway-tree"> 로 감싼다 (두 층에 같은 변환 → 가지와 글씨가 같이 움직인다).
+    // 층 순서(모든 branch → 모든 node)와 각 층 안의 순서는 그대로다. 좌표 / 저장 데이터는 바뀌지 않는다 — 평소에는 아무 변환도 없는 빈 wrapper 일 뿐이다.
+    const Sway = window.PlantTreeSway, SW = CFG.SWAY, rootMap = new Map(), treeH = new Map(), bufB = new Map(), bufN = new Map();
+    for (const rid of tree.roots) { bufB.set(rid, ''); bufN.set(rid, ''); treeH.set(rid, 0); }
+    for (const n of tree.order) {   // parent 가 항상 먼저
+      const rid = n.parentId ? rootMap.get(n.parentId) : n.id; rootMap.set(n.id, rid);
+      if (!n.deleted && n.parentId) treeH.set(rid, Math.max(treeH.get(rid), n.y + n.h));
+    }
     for (const rid of tree.roots) {                  // SEED → 단일 중앙 trunk → 공통 분기점
       const r = tree.nodes.get(rid), rg = seedGeom(r);
-      out += `<line class="branch trunk" x1="${X(r.x)}" x2="${X(r.x)}" y1="${Y(rg.iconTop)}" y2="${Y(rg.fork)}"/>`;
+      bufB.set(rid, bufB.get(rid) + `<line class="branch trunk" x1="${X(r.x)}" x2="${X(r.x)}" y1="${Y(rg.iconTop)}" y2="${Y(rg.fork)}"/>`);
     }
     // 현재 프레임의 node 위치 P(id) 와 branch 를 같이 계산한다 (parent 가 항상 먼저 나온다).
     //  - 기존 node: S0 → S1 보간 (이동 없으면 정지)   - 새 node: branch 곡선(최종 위치까지)의 성장 끝점을 따라 올라온다
@@ -264,23 +272,29 @@
       P.set(n.id, fresh(n.id) ? seg[3] : cur);
       if (n.deleted && !CFG.SHOW_DELETED_BRANCH) continue;
       const q = seg.map(([x, y]) => `${X(x)},${Y(y)}`);
-      out += `<path class="branch${n.deleted ? ' deleted' : ''}" data-for="${n.id}" d="M${stub ? `${X(origin[0])},${Y(origin[1])} L` : ''}${q[0]} C${q[1]} ${q[2]} ${q[3]}"/>`;
+      const rb = rootMap.get(n.id);
+      bufB.set(rb, bufB.get(rb) + `<path class="branch${n.deleted ? ' deleted' : ''}" data-for="${n.id}" d="M${stub ? `${X(origin[0])},${Y(origin[1])} L` : ''}${q[0]} C${q[1]} ${q[2]} ${q[3]}"/>`);
     }
     const hl = dev.hl;
     for (const n of tree.order) {
       if (n.deleted) continue;   // soft-deleted: text 는 렌더하지 않고(클릭/편집 불가), branch 는 위에서 SHOW_DELETED_BRANCH 로 따로 제어
       const cls = ['node', n.parentId ? '' : 'seed', n.id === targetId ? 'target' : '',
         hl && movedIds.has(n.id) ? 'moved' : '', hl && freshIds.has(n.id) ? 'fresh' : ''].filter(Boolean).join(' ');
-      if (!n.parentId) { out += seedSvg(n, seedGeom(n), X, Y, cls); continue; }   // SEED 는 문장 노드와 다른 경로로 렌더
+      const rn = rootMap.get(n.id);
+      if (!n.parentId) { bufN.set(rn, bufN.get(rn) + seedSvg(n, seedGeom(n), X, Y, cls)); continue; }   // SEED 는 문장 노드와 다른 경로로 렌더 (sway 대상 아님: 땅에 붙어 있다)
       // 박스(border/fill)는 그리지 않는다. 투명한 hit area 만 실측 박스 크기로 둔다. 이름(name)은 표시하지 않는다.
       const pos = P.get(n.id), op = fresh(n.id) ? Math.max(0, Math.min(1, (e - 0.25) / 0.75)) : 1;   // 새 문장: 가지가 자라는 동안 서서히 나타남
       let g = `<g class="${cls}" data-id="${n.id}"${op < 1 ? ` opacity="${op.toFixed(3)}"` : ''} transform="translate(${X(pos[0] - n.w / 2)},${Y(pos[1] + n.h)})">` +
+        `<g class="sway-node" style="${Sway.nodeStyle(Sway.nodeParams(n.id, n.y / Math.max(treeH.get(rn), 1), SW))}">` +   // 글씨 + 시각 요소를 한 묶음으로 (sway 는 이 묶음에만 걸린다; 바깥 g 의 transform 속성은 그대로)
         `<rect class="hit${dbg ? ' dbg' : ''}" width="${n.w}" height="${n.h}"/>`;
       n.lines.forEach((ln, i) => {
         g += `<text class="t" font-weight="${n.fontWeight}" x="${n.w / 2}" y="${CFG.NODE_PAD + CFG.LINE_HEIGHT * (i + 0.5)}">${esc(ln)}</text>`;
       });
-      out += g + '</g>';
+      bufN.set(rn, bufN.get(rn) + g + '</g></g>');
     }
+    const swayOpen = (rid) => `<g class="sway-tree" data-root="${rid}" style="${Sway.treeStyle(Sway.treeParams(rid, treeH.get(rid), SW), gy)}">`;   // transform-origin = 땅(ground) 선
+    for (const rid of tree.roots) out += swayOpen(rid) + bufB.get(rid) + '</g>';
+    for (const rid of tree.roots) out += swayOpen(rid) + bufN.get(rid) + '</g>';
     svg.setAttribute('width', width); svg.setAttribute('height', height);
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.innerHTML = out;
@@ -534,6 +548,33 @@
     if (!(await ensureCanWrite())) return;   // 장애 중 / 작성 권한 없음이면 새 문장 작성을 시작하지 않는다 (장애는 상단 status, 권한은 안내 popup)
     openEditor(g.dataset.id);
   });
+
+  // ── idle sway (visual only): 입력이 CFG.SWAY.IDLE_START_MS 동안 없으면 svg 에 class 'sway' 를 붙여 CSS animation 을 켠다. 입력이 있으면 즉시 떼고 원래 위치로 돌려보낸다.
+  //    layout 좌표 / solver / 저장 데이터와 무관하다 (draw() 가 만든 wrapper 의 CSS transform 만 움직인다). 상세: src/sway.js, index.html 의 .sway-* CSS
+  const swayCfg = CFG.SWAY, reducedMotionQ = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  svg.style.setProperty('--sway-return', swayCfg.RETURN_MS + 'ms');
+  function swayStopSmooth() {   // class 만 떼면 중간 위치에서 툭 끊긴다 → 현재 transform 을 잡아 둔 뒤 transition 으로 원래 위치로 돌려보낸다
+    const els = svg.querySelectorAll('.sway-tree, .sway-node'), cur = Array.from(els, (el) => getComputedStyle(el).transform);
+    svg.classList.remove('sway');
+    els.forEach((el, i) => { el.style.transition = 'none'; el.style.transform = cur[i]; });
+    void svg.getBoundingClientRect();   // 잡아 둔 값을 먼저 적용(flush)
+    els.forEach((el) => { el.style.transition = ''; el.style.transform = ''; });
+  }
+  const swayCtl = !swayCfg.ENABLED || labMode ? null : window.PlantTreeSway.createIdleSway({   // Layout Lab(admin) 에는 적용하지 않는다
+    idleMs: swayCfg.IDLE_START_MS,
+    isBlocked: () => dlg.open || drawer.isOpen() || pv.open || notice.isOpen() || pvNotice.isOpen() || document.hidden || !!anim,   // 입력 창 / drawer / popup / 성장 애니메이션 중에는 시작하지 않는다
+    reducedMotion: () => !!(reducedMotionQ && reducedMotionQ.matches),   // prefers-reduced-motion: 시작하지 않는다 (CSS 도 이중으로 끈다)
+    onStart: () => svg.classList.add('sway'), onStop: swayStopSmooth,
+    now: () => performance.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (id) => clearTimeout(id),
+  });
+  if (swayCtl) {
+    const act = () => swayCtl.activity();
+    for (const t of ['pointerdown', 'mousedown', 'click', 'touchstart', 'keydown', 'wheel']) window.addEventListener(t, act, { passive: true, capture: true });
+    let lx = null, ly = null;   // 움직임이 없는 가짜 mousemove(layout 변화로 브라우저가 보내는 것)는 입력으로 보지 않는다
+    for (const t of ['pointermove', 'mousemove']) window.addEventListener(t, (e) => { if (e.clientX === lx && e.clientY === ly) return; lx = e.clientX; ly = e.clientY; swayCtl.activity(); }, { passive: true, capture: true });
+    dlg.addEventListener('close', act);   // editor 가 닫히면 그때부터 다시 idle 시간을 센다
+    swayCtl.start();
+  }
 
   // ── Layout Lab (개발 도구): admin.html 의 iframe(index.html?lab=1)에서만 mount 한다. 일반 participant 실행에서는 파일도 불러오지 않고 handler 도 연결하지 않는다 ──
   const loadScript = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load failed: ' + src)); document.head.appendChild(s); });

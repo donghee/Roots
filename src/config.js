@@ -120,7 +120,8 @@
     INSERTION_TIME_BUDGET_MS: 2500,
 
     // ── 사이트 이름: 브라우저 상단 로고와 출력물이 같은 값을 쓴다 ──
-    SITE_TITLE: '침입의 글쓰기',
+    SITE_TITLE: '침입의 글쓰기',                                   // 출력물(print / archive) 제목 — 화면 상단 타이틀과 별개
+    HEADER_TITLE: '불온식물을 탐구하며, 함께 쓰는 글',                   // participant 화면 상단 타이틀 (#logo)
 
     // ── 출력물 (모든 값은 임시: 실제 프린터 연결 뒤 출력물을 보며 조정한다) ──
     // 개념상 세 가지 폭을 분리한다:  preview 폭(PRINT.PAPER_WIDTH_MM, 화면 시뮬레이션용 논리 폭)
@@ -230,6 +231,18 @@
       TOKEN_INVALID: ['작성 권한을 확인하지 못했습니다.', '관리자에게 문의해 주세요.'],   // token 이 틀림 (401)
       PRINT_FAILED: ['출력하지 못했습니다.', '문장은 저장되었습니다.'],   // 자동 출력 실패 (TREE / 출력 기록은 그대로)
       SERVER_DOWN: '태양빛을 모으는 중... 새 문장 작성이 잠시 중단됩니다.',   // 서버 연결이 끊긴 동안 화면 상단에 표시
+    }),
+
+    // ── idle sway (participant / viewer 화면 전용 visual animation; layout 데이터는 바뀌지 않는다) ──
+    //   입력이 IDLE_START_MS 동안 없으면 TREE 가 바람에 흔들리듯 아주 약하게 움직인다. 입력 / editor · drawer · popup 이 열려 있으면 멈추거나 시작하지 않는다.
+    //   TREE 단위 skew: 맨 위 문장에서 TREE_MAX_PX(px) 정도 (각도는 TREE_MAX_DEG 이하) — 높이에 비례하므로 SEED 근처는 거의 고정. node 단위: 글씨 + node 가 아주 조금 더 (SEED 쪽 → 위쪽 으로 NODE_* 범위).
+    //   duration / phase 는 id 해시 기반 deterministic 변화. 값은 모두 시작점이므로 화면을 보며 조정한다.
+    SWAY: Object.freeze({
+      ENABLED: true, IDLE_START_MS: 10000, RETURN_MS: 800,
+      // 진폭 비교용: 이전 값(A) TREE_MAX_PX 2.6 / TREE_MAX_DEG 0.25 / NODE_PX [0.2, 0.8]  →  현재 값(B, 약 +25%) 아래.  rotate(NODE_DEG)와 duration / phase 는 그대로.
+      //   TREE_MAX_DEG 는 TREE skew 각도의 상한이다 (낮은 TREE 는 PX 가 아니라 이 상한에 걸리므로 PX 와 같은 비율로 올렸다).
+      TREE_MAX_PX: 3.3, TREE_MAX_DEG: 0.31, TREE_DURATION_S: Object.freeze([5.6, 7.4]), TREE_PHASE_S: 2.4,
+      NODE_PX: Object.freeze([0.25, 1.0]), NODE_DEG: Object.freeze([0.1, 0.35]), NODE_DURATION_S: Object.freeze([4.8, 6.8]), NODE_PHASE_S: 3,
     }),
 
     // ── 서버 연결 감시 (participant) ──
