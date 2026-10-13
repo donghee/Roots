@@ -22,7 +22,7 @@
     const fetchFn = o.fetchFn || (typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null), timeoutMs = o.timeoutMs || 3000;
     let version = null;   // 서버 version (null = 서버와 동기화되지 않음 → localStorage 만 쓴다)
     let stale = false;    // 409 를 받은 뒤 resync() 전까지 true
-    let chain = Promise.resolve();
+    let chain = Promise.resolve(), pending = 0;   // pending: 진행 중인 save 수
 
     const readLocal = () => { try { const raw = storage && storage.getItem(key); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } };
     const writeLocal = (tree) => { try { if (storage) storage.setItem(key, JSON.stringify(tree)); } catch (e) { /* ignore */ } };
@@ -91,12 +91,14 @@
           return 'offline';
         } catch (e) { return 'offline'; }
       };
+      pending++;
       const p = chain.then(run, run);
       chain = p.catch(() => {});
+      p.then(() => { pending--; }, () => { pending--; });
       return p;
     }
 
-    return { load, save, resync, check, readLocal, get version() { return version; }, get stale() { return stale; } };
+    return { load, save, resync, check, readLocal, get version() { return version; }, get stale() { return stale; }, get busy() { return pending > 0; } };
   }
 
   return { createRepository };

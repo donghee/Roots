@@ -14,7 +14,14 @@ plant-tree-design 로컬 서버 (표준 라이브러리만 사용).
  - GET /api/tree : 서버 TREE 상태 { "ok": true, "version": N, "updatedAt": "...", "tree": {...} }  (아직 없으면 version 0, tree null)
  - PUT /api/tree : { "baseVersion": N, "tree": {...} } → 서버 version 이 N 일 때만 저장하고 version+1 (아니면 409 { ok:false, reason:"version-conflict", currentVersion }; 서버 데이터는 그대로)
      저장소: SQLite (data/plant-tree.db, 표준 sqlite3). 테이블 tree_state(id=1 한 행: version, updated_at, data=tree JSON 문자열)
+ - POST /api/backup : (관리자용) 현재 서버 TREE 를 backups/tree/tree-backup-YYYY-MM-DD_HHMMSS.json 으로 저장하고 { ok, file, backup } 반환. TREE 가 아직 없으면 400.
+     backup JSON : { "backupVersion": 1, "createdAt", "treeVersion", "treeUpdatedAt", "tree" }
+ - POST /api/restore : { "backup": {...} } → 검증 통과 시, 한 트랜잭션 안에서 (1) 현재 상태를 pre-restore-<stamp>.json 으로 자동 백업 (2) tree 를 교체하고 version 을 current+1 로 올린다
+     (과거 version 으로 되돌리지 않는다 → participant 의 409 보호 / 폴링 갱신이 그대로 동작). 검증/백업/DB 저장 중 하나라도 실패하면 아무것도 바꾸지 않는다. exports/prints 는 건드리지 않는다.
  - 쓰기 endpoint 가 있으므로 기본으로 127.0.0.1 에만 bind 한다.
+ - 쓰기 요청(PUT/POST)은 Host header 의 hostname 이 허용 목록에 있어야 한다 (DNS rebinding 방지). 기본 허용: localhost / 127.0.0.1 / ::1.
+     LAN 에 공개할 때는 서버 컴퓨터의 LAN 주소를 명시한다 (여러 번 지정 가능, port 는 쓰지 않는다):
+       python3 server.py --host 0.0.0.0 --allowed-host 172.30.1.97
 """
 import argparse
 import base64
@@ -152,6 +159,125 @@ def put_tree_state(db_path, base_version, tree):
         conn.close()
 
 
+# ── TREE 백업 / 복원 ──────────────────────────────────────────────────────
+DEFAULT_BACKUPS = os.path.join(ROOT, "backups", "tree")
+BACKUP_VERSION = 1
+
+
+def valid_tree(tree):
+    return (isinstance(tree, dict) and isinstance(tree.get("roots"), list) and isinstance(tree.get("nodes"), list)
+            and all(isinstance(n, dict) and isinstance(n.get("id"), str) for n in tree["nodes"]))
+
+
+def validate_backup(backup):
+    """→ 오류 문장 (정상이면 None)"""
+    if not isinstance(backup, dict):
+        return "backup must be an object"
+    if backup.get("backupVersion") != BACKUP_VERSION or isinstance(backup.get("backupVersion"), bool):
+        return "unsupported backupVersion"
+    if not valid_tree(backup.get("tree")):
+        return "backup has no valid tree"
+    return None
+
+
+def build_backup(version, updated_at, tree, now=None):
+    return {"backupVersion": BACKUP_VERSION,
+            "createdAt": time.strftime("%Y-%m-%dT%H:%M:%S", now or time.gmtime()) + "Z",
+            "treeVersion": version, "treeUpdatedAt": updated_at, "tree": tree}
+
+
+def write_backup_file(backups_dir, prefix, backup, now=None):
+    """backups_dir/<prefix>-YYYY-MM-DD_HHMMSS[_n].json 을 새로 만든다 (기존 파일은 덮어쓰지 않는다). → 파일명"""
+    os.makedirs(backups_dir, exist_ok=True)
+    stem = "%s-%s" % (prefix, time.strftime("%Y-%m-%d_%H%M%S", now or time.localtime()))
+    n = 1
+    while True:
+        name = (stem if n == 1 else "%s_%d" % (stem, n)) + ".json"
+        path = os.path.join(backups_dir, name)
+        try:
+            f = open(path, "x", encoding="utf-8")
+        except FileExistsError:
+            n += 1
+            continue
+        try:
+            with f:
+                json.dump(backup, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+        except BaseException:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise
+        return name
+
+
+def backup_current(db_path, backups_dir):
+    """→ (파일명, backup) | None (저장된 TREE 가 아직 없음)"""
+    st = get_tree_state(db_path)
+    if st["tree"] is None:
+        return None
+    backup = build_backup(st["version"], st["updatedAt"], st["tree"])
+    return write_backup_file(backups_dir, "tree-backup", backup), backup
+
+
+def restore_tree_state(db_path, backups_dir, tree):
+    """한 트랜잭션(BEGIN IMMEDIATE): 현재 상태를 pre-restore 파일로 백업 → tree 교체 + version+1.
+    pre-restore 파일 쓰기나 DB 저장이 실패하면 ROLLBACK (파일은 지운다). → (newVersion, updatedAt, preRestoreFileOrNone)"""
+    now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
+    data = json.dumps(tree, ensure_ascii=False)
+    conn = db_connect(db_path)
+    pre = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute("SELECT version, updated_at, data FROM tree_state WHERE id = 1").fetchone()
+            if row:
+                pre = write_backup_file(backups_dir, "pre-restore", build_backup(row[0], row[1], json.loads(row[2])))
+                conn.execute("UPDATE tree_state SET version = ?, updated_at = ?, data = ? WHERE id = 1", (row[0] + 1, now, data))
+                version = row[0] + 1
+            else:
+                conn.execute("INSERT INTO tree_state (id, version, updated_at, data) VALUES (1, 1, ?, ?)", (now, data))
+                version = 1
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            if pre:
+                try:
+                    os.unlink(os.path.join(backups_dir, pre))
+                except OSError:
+                    pass
+            raise
+        return version, now, pre
+    finally:
+        conn.close()
+
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def host_name(header):
+    """Host header → 소문자 hostname (port 제거). 'a.b:8000' / '[::1]:8000' / '[::1]' / 'a.b' 지원. 비정상이면 ''."""
+    h = (header or "").strip().lower()
+    if h.startswith("["):
+        end = h.find("]")
+        return h[1:end] if end > 0 else ""
+    return h.split(":")[0] if h.count(":") <= 1 else ""
+
+
+def normalize_allowed_hosts(extra):
+    """--allowed-host 값 목록 → 허용 hostname 집합 (기본 local 항목 + 지정한 항목; port 가 붙어 있으면 떼어 낸다)."""
+    hosts = set(LOCAL_HOSTS)
+    for v in extra or []:
+        n = host_name(v) or v.strip().lower().strip("[]")
+        if n:
+            hosts.add(n)
+    return hosts
+
+
 PRINT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.(png|json)$")
 
 
@@ -192,7 +318,8 @@ def safe_print_path(exports_dir, name):
     return path
 
 
-def make_handler(exports_dir, db_path=DEFAULT_DB):
+def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, allowed_hosts=None):
+    allowed = set(allowed_hosts) if allowed_hosts is not None else set(LOCAL_HOSTS)
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=ROOT, **kwargs)
@@ -233,24 +360,26 @@ def make_handler(exports_dir, db_path=DEFAULT_DB):
                 return
             return super().do_GET()
 
-        def _read_json_body(self):
-            """Host 검사 + body 파싱. 실패하면 응답을 보내고 None."""
-            host = (self.headers.get("Host") or "").split(":")[0]
-            if host not in ("localhost", "127.0.0.1", "[::1]"):     # DNS rebinding 방지
+        def _read_json_body(self, optional=False):
+            """Host 검사 + body 파싱. 실패하면 응답을 보내고 None (optional=True 이면 실패 시 False, body 가 비어도 통과)."""
+            fail = False if optional else None
+            if host_name(self.headers.get("Host")) not in allowed:     # DNS rebinding 방지
                 self._json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "forbidden host"})
-                return None
+                return fail
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 length = 0
+            if optional and length == 0:
+                return None
             if length <= 0 or length > MAX_BODY:
                 self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "bad content length"})
-                return None
+                return fail
             try:
                 return json.loads(self.rfile.read(length).decode("utf-8"))
             except (ValueError, UnicodeDecodeError) as e:
                 self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "bad request: %s" % e})
-                return None
+                return fail
 
         def do_PUT(self):
             if self.path.split("?")[0] != "/api/tree":
@@ -272,10 +401,34 @@ def make_handler(exports_dir, db_path=DEFAULT_DB):
             return self._json(HTTPStatus.OK, {"ok": True, "version": version, "updatedAt": updated_at})
 
         def do_POST(self):
-            if self.path.split("?")[0] != "/api/save-print":
+            route = self.path.split("?")[0]
+            if route == "/api/backup":
+                payload = self._read_json_body(optional=True)
+                if payload is False:
+                    return
+                try:
+                    res = backup_current(db_path, backups_dir)
+                except (sqlite3.Error, OSError, ValueError) as e:
+                    return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "backup failed: %s" % e})
+                if res is None:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "no tree to back up"})
+                return self._json(HTTPStatus.OK, {"ok": True, "file": res[0], "backup": res[1]})
+            if route == "/api/restore":
+                payload = self._read_json_body()
+                if payload is None:
+                    return
+                backup = payload.get("backup") if isinstance(payload, dict) else None
+                err = validate_backup(backup)
+                if err:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err})
+                try:
+                    version, updated_at, pre = restore_tree_state(db_path, backups_dir, backup["tree"])
+                except (sqlite3.Error, OSError, ValueError) as e:
+                    return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "restore failed (TREE unchanged): %s" % e})
+                return self._json(HTTPStatus.OK, {"ok": True, "version": version, "updatedAt": updated_at, "preRestore": pre})
+            if route != "/api/save-print":
                 return self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
-            host = (self.headers.get("Host") or "").split(":")[0]
-            if host not in ("localhost", "127.0.0.1", "[::1]"):     # DNS rebinding 방지
+            if host_name(self.headers.get("Host")) not in allowed:     # DNS rebinding 방지
                 return self._json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "forbidden host"})
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -306,12 +459,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--allowed-host", action="append", default=[], metavar="HOST",
+                    help="쓰기 요청(PUT/POST)에 추가로 허용할 Host (예: 서버 컴퓨터의 LAN IP 172.30.1.97). 여러 번 지정 가능. 기본은 localhost / 127.0.0.1 만")
     ap.add_argument("--db", default=DEFAULT_DB, help="SQLite 파일 (기본: data/plant-tree.db)")
+    ap.add_argument("--backups-dir", default=DEFAULT_BACKUPS, help="TREE 백업 폴더 (기본: backups/tree)")
     ap.add_argument("--exports-dir", default=os.path.join(ROOT, "exports", "prints"))
     args = ap.parse_args(argv)
     db_path = os.path.abspath(args.db)
     init_db(db_path)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(os.path.abspath(args.exports_dir), db_path))
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(os.path.abspath(args.exports_dir), db_path, os.path.abspath(args.backups_dir), normalize_allowed_hosts(args.allowed_host)))
     print("serving %s on http://localhost:%d/  (prints → %s, db → %s)" % (ROOT, args.port, os.path.abspath(args.exports_dir), db_path), flush=True)
     try:
         server.serve_forever()

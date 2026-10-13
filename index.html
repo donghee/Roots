@@ -141,77 +141,6 @@
 </style>
 </head>
 <body>
-<aside id="panel">
-  <h1>🌱 Plant Tree — Layout Lab</h1>
-  <p class="sub">노드를 클릭하면 편집창이 열립니다. 아래 버튼으로 테스트 상황을 반복할 수 있어요.</p>
-
-  <div id="target-info"></div>
-  <div class="row">
-    <span class="seg" title="자동 추가 시 문장 길이">
-      <label><input type="radio" name="len" value="short"><span>짧게</span></label>
-      <label><input type="radio" name="len" value="mix" checked><span>섞기</span></label>
-      <label><input type="radio" name="len" value="long"><span>길게</span></label>
-    </span>
-  </div>
-
-  <h2>선택 노드에 자식 추가</h2>
-  <div class="row">
-    <button data-act="add" data-n="1">+1</button>
-    <button data-act="add" data-n="2">+2</button>
-    <button data-act="add" data-n="3">+3</button>
-    <button data-act="add" data-n="4">+4</button>
-  </div>
-
-  <h2>시나리오</h2>
-  <div class="row">
-    <button data-act="seed-child">SEED에 자식 1개</button>
-    <button data-act="mid">중간 노드에 추가</button>
-    <button data-act="tight">빽빽한 곳에 추가</button>
-    <button data-act="demo">공간 부족 데모</button>
-    <button data-act="undo-add" class="danger">방금 추가한 노드 삭제</button>
-    <button data-act="delete-target" class="danger">선택 노드 삭제</button>
-  </div>
-
-  <h2>대량 생성 (스크롤 확인)</h2>
-  <div class="row">
-    <button data-act="random" data-n="10">랜덤 +10</button>
-    <button data-act="random" data-n="40">랜덤 +40</button>
-    <button data-act="random" data-n="100">랜덤 +100</button>
-    <button data-act="reset" class="danger">초기화</button>
-  </div>
-
-  <h2>관련 문장 찾기 (개발용)</h2>
-  <div class="row"><button type="button" id="rel-fixture">테스트 문장 100개 불러오기</button></div>
-  <div id="rel-status" class="rel-box" hidden></div>
-  <div id="rel-selected" class="rel-box"></div>
-  <textarea id="rel-new" rows="2" placeholder="새 문장"></textarea>
-  <div class="row"><button type="button" id="rel-find">관련 문장 찾기</button></div>
-  <div id="rel-results"></div>
-  <div id="rel-compose" hidden><h2>출력 순서 미리보기</h2><ol></ol></div>
-
-  <h2>마지막 동작 결과</h2>
-  <div id="stats"></div>
-  <div class="row" style="margin-top:8px">
-    <label><input type="checkbox" id="hl" checked> 이동한 노드 강조(주황) / 새 노드(초록)</label>
-  </div>
-  <div class="row" style="margin-top:6px">
-    <label><input type="checkbox" id="dbg"> 디버그: 측정 박스 표시</label>
-  </div>
-  <div class="row" style="margin-top:6px">
-    <a id="mode-link"></a>
-  </div>
-  <div class="row" style="margin-top:2px">
-    <a id="solver-link"></a>
-  </div>
-  <div class="row" style="margin-top:2px">
-    <a id="font-link"></a>
-  </div>
-  <div class="row" style="margin-top:8px">
-    <button data-act="export">JSON 복사</button>
-    <button data-act="import">JSON 불러오기</button>
-    <button data-act="center">SEED로 이동</button>
-  </div>
-</aside>
 
 <div id="stage">
   <main id="viewport"><svg id="tree" xmlns="http://www.w3.org/2000/svg"></svg></main>
@@ -241,22 +170,13 @@
 </dialog>
 <dialog id="editor">
   <form method="dialog" id="editor-form">
-    <h3 id="ed-title">문장</h3>
     <div class="ctx" id="ed-ctx"></div>
-    <div class="row" style="margin-bottom:8px">
-      <span class="seg">
-        <label><input type="radio" name="mode" value="add" checked><span>자식 추가</span></label>
-        <label><input type="radio" name="mode" value="edit"><span>이 노드 수정</span></label>
-      </span>
-    </div>
     <label class="f" for="ed-text">문장</label>
     <textarea id="ed-text" placeholder="문장을 입력하세요"></textarea>
     <label class="f" for="ed-name">이름</label>
     <input type="text" id="ed-name" placeholder="이름 (선택)">
     <div class="actions">
-      <button type="button" id="ed-delete" class="danger">삭제</button>
       <span class="spacer"></span>
-      <button type="button" id="ed-preview">출력 미리보기</button>
       <button type="button" id="ed-cancel">취소</button>
       <button type="button" id="ed-save" class="primary">저장</button>
     </div>
@@ -276,8 +196,6 @@
 <script src="src/related-sentences.js"></script>
 <script src="src/print.js"></script>
 <script src="src/print-render.js"></script>
-<script src="src/test-sentences.js"></script>
-<script src="src/test-fixture.js"></script>
 <script src="src/tree-repository.js"></script>
 <script src="src/app.js"></script>
 </body>

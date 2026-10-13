@@ -4,3 +4,7 @@ exports/prints/*
 data/*.db
 data/*.db-shm
 data/*.db-wal
+
+# TREE 백업 파일은 Git 에 넣지 않는다 (폴더 구조만 유지)
+backups/tree/*
+!backups/tree/.gitkeep

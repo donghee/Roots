@@ -14,11 +14,7 @@
   const qf = new URLSearchParams(location.search).get('font');
   const NODE_FONT = CFG.NODE_FONT_STACKS[qf] ? qf : CFG.NODE_FONT, NODE_FONT_FAMILY = CFG.NODE_FONT_STACKS[NODE_FONT];
   const STORAGE_KEY = CFG.STORAGE_KEY + ':' + NODE_MODE + (SOLVER === 'legacy' ? ':legacy' : '') + (NODE_FONT === 'sans' ? '' : ':' + NODE_FONT); // 좌표가 다르므로 저장소를 분리 (기존 sans 트리 키는 그대로)
-  { const other = NODE_MODE === 'fixed' ? 'measured' : 'fixed', a = $('#mode-link'), fo = NODE_FONT === 'sans' ? 'myungjo' : 'sans', q = (m, s, f) => `?nodeSize=${m}&solver=${s}&font=${f}`;
-    a.href = q(other, SOLVER, NODE_FONT); a.textContent = `현재: ${NODE_MODE} → ${other} 모드로 전환`;
-    const o2 = SOLVER === 'legacy' ? 'repair' : 'legacy', b = $('#solver-link');
-    b.href = q(NODE_MODE, o2, NODE_FONT); b.textContent = `solver: ${SOLVER} → ${o2} (비교용)`;
-    const c = $('#font-link'); c.href = q(NODE_MODE, SOLVER, fo); c.textContent = `문장 글꼴: ${NODE_FONT} → ${fo} (비교용)`; }
+
 
   // ── 타이포그래피: config.js 가 유일한 원본. 측정(canvas)과 렌더링(SVG)이 같은 값을 쓴다 ──
   document.documentElement.style.setProperty('--font', CFG.FONT_FAMILY);
@@ -48,6 +44,7 @@
   let tree = newTree();   // 서버/localStorage 에서 불러오기 전까지의 임시 값 (boot() 가 교체한다)
   let targetId = tree.roots[0];
   let lastReport = null, movedIds = new Set(), freshIds = new Set(), lastAdded = [];
+  const dev = { hl: false, dbg: false, onDraw: null };   // Layout Lab 이 mount 될 때만 채워지는 진단 hook (participant 기본값: 강조 / 측정 박스 없음)
   let prevCanvas = null, frameState = null;   // frameState: camera(ox/폭/높이) — 초기화/불러오기에서만 null 로 리셋(= 다시 framing)
 
   // ── 저장 layer: 서버(SQLite) 우선, localStorage fallback (src/tree-repository.js). 비기본 변형(?nodeSize/solver/font)은 localStorage 만 쓴다 ──
@@ -83,8 +80,6 @@
   function applyConnectionUI() {
     statusEl.hidden = !offline;
     $('#ed-save').disabled = offline;
-    const n = tree.nodes.get(editing);
-    $('#ed-delete').disabled = offline || !(n && n.parentId);
   }
   function setOffline(v) { if (offline === v) return; offline = v; applyConnectionUI(); }
   /** 문장 작성을 시작/저장하기 직전의 연결 확인. 실패하면 false (장애 상태로 전환). */
@@ -107,7 +102,13 @@
   async function monitor() {
     try {
       const c = await repo.check(CFG.CONNECTION.CHECK_TIMEOUT_MS);
-      if (c.online) { if (offline) await recover(c.version); } else setOffline(true);
+      if (c.online) {
+        if (offline) await recover(c.version);
+        else if (!repo.busy && repo.version !== null && c.version > repo.version) {   // 다른 화면(admin 복원/삭제 등)이 서버 TREE 를 바꿨다 → 새로고침 없이 최신 TREE 로 갱신
+          if (dlg.open) { conflictPending = true; silentReload = true; }   // 입력 중이면 TREE 를 바꾸지 않는다 (저장 시 409 규칙, 닫힌 뒤 갱신)
+          else await reloadFromServer(true);
+        }
+      } else setOffline(true);
     } catch (e) { /* 다음 tick 에서 재시도 */ }
     setTimeout(monitor, CFG.CONNECTION.CHECK_INTERVAL_MS);
   }
@@ -191,7 +192,7 @@
 
   function draw(withPanel) {
     if (!anim) tree.recompute();
-    const M = CFG.CANVAS_MARGIN, dbg = $('#dbg').checked;
+    const M = CFG.CANVAS_MARGIN, dbg = dev.dbg;
     const b = tree.bounds();
     const geo = seedGeom(tree.nodes.get(tree.roots[0]));
     const below = Math.max(0, -geo.bottom) + 8;      // data y=0 아래(가로선/SEED 아이콘 영역)에 필요한 여백
@@ -238,7 +239,7 @@
       const q = seg.map(([x, y]) => `${X(x)},${Y(y)}`);
       out += `<path class="branch${n.deleted ? ' deleted' : ''}" data-for="${n.id}" d="M${stub ? `${X(origin[0])},${Y(origin[1])} L` : ''}${q[0]} C${q[1]} ${q[2]} ${q[3]}"/>`;
     }
-    const hl = $('#hl').checked;
+    const hl = dev.hl;
     for (const n of tree.order) {
       if (n.deleted) continue;   // soft-deleted: text 는 렌더하지 않고(클릭/편집 불가), branch 는 위에서 SHOW_DELETED_BRANCH 로 따로 제어
       const cls = ['node', n.parentId ? '' : 'seed', n.id === targetId ? 'target' : '',
@@ -282,33 +283,7 @@
   }
   viewport.addEventListener('scroll', updateSeedHint, { passive: true });
 
-  function renderPanel(width, height) {
-    const t = tree.nodes.get(targetId);
-    $('#rel-selected').textContent = t && t.parentId ? t.text : '(문장을 선택하세요)';
-    $('#target-info').textContent = t ? '선택: ' + (t.text.length > 28 ? t.text.slice(0, 28) + '…' : t.text) : '선택 없음';
-    const conflicts = tree.findConflicts().length;
-    const r = lastReport;
-    const lines = [];
-    if (r) {
-      lines.push(`전략        ${r.strategy}${r.stage ? ` (단계 ${r.stage}, 평가 ${r.evals}회, ${Math.round(r.ms)}ms)` : ''}`);
-      if (r.unresolvedCount) lines.push(`⚠ unresolved ${r.unresolvedCount}건 — 배치 변경 없음(atomic)`);
-      lines.push(`이동 노드   ${r.moved}개`);
-      lines.push(`최대/총 이동 ${r.maxDisp}px / ${r.totalDisp}px`);
-      lines.push(`캔버스 확장 ${r.growth}px`);
-      const fl = (Array.isArray(r.forest) ? r.forest : (r.forest ? [r.forest] : [])).filter((f) => f.success);   // ForestSolver: unresolved 였던 insertion 에서만 실행된다
-      if (fl.length) {
-        const mx = Math.max(...fl.map((f) => f.maxShift)), tot = fl.reduce((a, f) => a + f.totalShift, 0);
-        lines.push(`숲 repair ${fl.length}회 (최대 ${mx}px / 합계 ${tot}px, 폭 +${fl.reduce((a, f) => a + f.widthGrowth, 0)}px)`);
-        const last = fl[fl.length - 1]; lines.push(`  마지막: ${last.option} ${Object.entries(last.shifts).map(([k, v]) => k.replace('seed-', '') + ' ' + (v > 0 ? '+' : '') + v).join(', ')}`);
-      }
-      if (r.batch) lines.push(`(배치 ${r.batch}회 합계)`);
-    } else lines.push('아직 동작 없음');
-    lines.push('');
-    lines.push(`모드 ${NODE_MODE} · solver ${SOLVER}`);
-    lines.push(`노드 ${tree.nodes.size}개 · 캔버스 ${width}×${height}`);
-    lines.push(`겹침/가지관통 ${conflicts === 0 ? '<span class="ok">0 ✓</span>' : '<span class="bad">' + conflicts + ' ✗</span>'}`);
-    $('#stats').innerHTML = lines.map((l) => (l.startsWith('겹침') ? l : esc(l).replace(/&lt;/g, '<'))).join('\n');
-  }
+  function renderPanel(width, height) { if (dev.onDraw) dev.onDraw(width, height); }   // Layout Lab 의 진단 panel (일반 실행에서는 아무것도 하지 않는다)
 
   // ── 우상단 서버 indicator (placeholder) ───────────────────────────
   // 지금은 정적인 선형 sun. 나중에 renderServerIndicator({ usage: 0..1 }) 처럼 값을 넘겨 모양/채움을 바꾼다. (서버 API 연결 없음)
@@ -355,96 +330,16 @@
     if (from && g && g.length) startAnim(from, g); else render();
   }
 
-  // ── 문장 생성기 (테스트용) ────────────────────────────────────
-  const SHORT = ['안녕', '비가 온다', '씨앗', '햇빛', '바람', '달빛', '뿌리', '새싹', '이슬', '봄'];
-  const LONG = [
-    '아주 오래전에 작은 씨앗 하나가 바람을 타고 이 땅에 내려앉았습니다.',
-    '그 씨앗은 비를 기다리며 조용히 흙 속에서 자라나기 시작했어요.',
-    'The quick brown fox jumps over the lazy dog while the sun slowly sets.',
-    '긴문장은자동줄바꿈이되어야하고띄어쓰기가없어도글자단위로끊어져야합니다',
-    '누군가 이 문장을 읽고 다음 문장을 이어 쓴다. 문장은 가지가 되고 가지는 숲이 된다.',
-  ];
-  const pick = (a) => a[Math.floor(Math.random() * a.length)];
-  const lenMode = () => document.querySelector('input[name=len]:checked').value;
-  function sample() {
-    const m = lenMode();
-    return m === 'short' ? pick(SHORT) : m === 'long' ? pick(LONG) : Math.random() < 0.5 ? pick(SHORT) : pick(LONG);
-  }
-
-  /** n개 연속 추가하고 결과를 합산한다. */
-  function addMany(parentId, n) {
-    const agg = { strategy: '', moved: 0, maxDisp: 0, totalDisp: 0, growth: 0, movedIds: [], batch: n };
-    const ids = [];
-    const strategies = [];
-    cancelAnim(); const from = snapshotPositions();
-    for (let i = 0; i < n; i++) {
-      if (!tree.nodes.has(parentId)) break;
-      const r = tree.addChild(parentId, { text: sample(), name: '' });
-      if (r.unresolved) { agg.unresolvedCount = (agg.unresolvedCount || 0) + 1; strategies.push('unresolved'); break; }   // atomic: 변경 없음
-      ids.push(r.node.id); lastAdded.push(r.node.id);
-      strategies.push(r.strategy);
-      agg.moved += r.moved; agg.maxDisp = Math.max(agg.maxDisp, r.maxDisp);
-      if (r.forest && r.forest.success) (agg.forest = agg.forest || []).push(r.forest);
-      agg.totalDisp += r.totalDisp; agg.growth += r.growth; agg.stage = r.stage; agg.evals = (agg.evals || 0) + (r.evals || 0); agg.ms = (agg.ms || 0) + (r.ms || 0);
-      r.movedIds.forEach((id) => { if (!agg.movedIds.includes(id)) agg.movedIds.push(id); });
-    }
-    agg.strategy = [...new Set(strategies)].join(', ');
-    if (n === 1) agg.batch = 0;
-    commit(agg, ids, from);
-  }
-
-  function pickMiddleNode() {
-    const inner = tree.solid.filter((n) => n.parentId && n.children.length);
-    return inner.length ? pick(inner) : pick(tree.solid.filter((n) => n.parentId)) || tree.solid[0];
-  }
-  function pickTightNode() {
-    const slot = CFG.NODE_WIDTH + CFG.BOX_CLEARANCE; // 근접도 판정용 대략 값
-    let best = [], score = -1;
-    for (const n of tree.solid) {
-      let c = 0;
-      for (const o of tree.solid) if (o !== n && Math.abs(o.x - n.x) < 2.2 * slot && o.y >= n.y - 20 && o.y < n.top + 200) c++;
-      if (c > score) { score = c; best = [n]; } else if (c === score) best.push(n);
-    }
-    return pick(best);
-  }
-
-  function demoDense() {
-    tree = newTree();
-    lastAdded = [];
-    const seedId = tree.roots[0];
-    const mk = (pid, text) => tree.addChild(pid, { text, name: '' }).node;
-    const l1 = ['잎', '비가 온다', '바람'].map((t) => mk(seedId, t));
-    const l2 = [];
-    for (const p of l1) for (const t of ['이슬', '새싹 하나가 올라온다']) l2.push(mk(p.id, t));
-    for (const p of l2) mk(p.id, '봄');
-    const mid = l2[2];
-    targetId = mid.id;
-    lastReport = null;
-    commit(null, []);
-    return mid;
-  }
-
   // ── 편집 모달 ────────────────────────────────────────────────
   let editing = null;
   function openEditor(id) {
     const n = tree.nodes.get(id); if (!n) return;
     editing = id; targetId = id; render();
-    $('#ed-title').textContent = n.parentId ? '문장' : 'SEED';
-    $('#ed-ctx').textContent = n.text;
-    dlg.querySelector('input[name=mode][value=add]').checked = true;
+    $('#ed-ctx').textContent = n.text;   // 선택한 기존 문장 (읽기 전용 표시)
     $('#ed-text').value = ''; $('#ed-name').value = '';
-    $('#ed-delete').hidden = !CFG.SHOW_DELETE_BUTTON;
-    $('#ed-delete').disabled = !n.parentId;
-    $('#ed-delete').title = $('#ed-delete').disabled ? 'SEED 는 삭제할 수 없습니다' : '';
     applyConnectionUI();
     dlg.showModal(); $('#ed-text').focus();
   }
-  dlg.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener('change', () => {
-    const n = tree.nodes.get(editing); if (!n) return;
-    const edit = r.value === 'edit' && r.checked;
-    if (!r.checked) return;
-    $('#ed-text').value = edit ? n.text : ''; $('#ed-name').value = edit ? n.name : '';
-  }));
   // ── 출력 미리보기 popup (개발/검토용) ──
   //  · 미리보기를 열어도 아무것도 저장하지 않는다. [PNG + 기록 저장] 을 눌러야 exports/prints/ 에 PNG + JSON 이 한 쌍으로 저장된다.
   //  · 출력 영역(#print-sheet) 과 개발 UI(debug / 버튼 / 알림) 는 분리돼 있고, PNG 는 printData 만으로 canvas 에 직접 그린다.
@@ -462,7 +357,8 @@
     root.setProperty('--print-attribution-line-height', P.ATTRIBUTION_LINE_HEIGHT); root.setProperty('--print-attribution-color', P.ATTRIBUTION_COLOR);
     $('#print-sheet').style.fontFamily = NODE_FONT_FAMILY; }
 
-  $('#ed-preview').onclick = () => {
+  // 출력 미리보기 (구현은 유지; participant 팝업의 접근 버튼만 제거했다. 나중에 출력 흐름에서 openPrintPreview 를 연결한다)
+  const openPrintPreview = () => {
     const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
     if (!text) { $('#ed-text').focus(); return; }
     const rel = Related.findDiverseRelated({ tree, selectedNodeId: editing, newSentence: text, count: CFG.RELATED_OUTPUT_COUNT, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId,
@@ -491,6 +387,7 @@
     $('#pv-status').textContent = '';
     pv.showModal();
   };
+  { const b = $('#ed-preview'); if (b) b.onclick = openPrintPreview; }   // 버튼이 없으면 연결하지 않는다
 
   const loadImage = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('image load failed')); im.src = src; });
   const blobToBase64 = (blob) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
@@ -523,36 +420,13 @@
     try { if (!(await ensureOnline())) return; } finally { saving = false; }   // 실패하면 창/입력 유지, 저장만 막힘
     const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
     if (!text) { $('#ed-text').focus(); return; }
-    const mode = dlg.querySelector('input[name=mode]:checked').value;
     dlg.close();
-    if (mode === 'edit') {
-      const r = tree.editNode(editing, { text, name });
-      if (r.editConflict) { alert('수정된 문장이 현재 공간에 들어가지 않아 저장할 수 없습니다. 기존 문장과 배치는 그대로입니다. (edit-conflict: ' + r.reason + ')'); return; }
-      commit(r, []);
-    }
-    else {
-      cancelAnim(); const from = snapshotPositions();
-      const r = tree.addChild(editing, { text, name });
-      if (r.unresolved) { notice.show(CFG.UI_TEXT.NO_SPACE); lastReport = Object.assign({}, r, { unresolvedCount: 1 }); renderPanel(+svg.getAttribute('width'), +svg.getAttribute('height')); return; }
-      lastAdded.push(r.node.id); commit(r, [r.node.id], from);
-    }
+    cancelAnim(); const from = snapshotPositions();
+    const r = tree.addChild(editing, { text, name });   // 선택한 문장의 child 로만 추가
+    if (r.unresolved) { notice.show(CFG.UI_TEXT.NO_SPACE); lastReport = Object.assign({}, r, { unresolvedCount: 1 }); renderPanel(+svg.getAttribute('width'), +svg.getAttribute('height')); return; }
+    lastAdded.push(r.node.id); commit(r, [r.node.id], from);
   }
-  $('#ed-delete').onclick = () => {
-    const n = tree.nodes.get(editing); if (!n) return;
-    const count = (function c(x) { return 1 + x.children.reduce((s, id) => s + c(tree.nodes.get(id)), 0); })(n);
-    if (tree.solver !== 'repair' && count > 1 && !confirm(`이 노드와 하위 ${count - 1}개 노드가 함께 삭제됩니다. 계속할까요?`)) return;
-    dlg.close();
-    deleteNode(editing);
-  };
-  function deleteNode(id) {
-    const n = tree.nodes.get(id); if (!n) return;
-    const parentId = n.parentId;
-    const res = tree.deleteNode(id);
-    if (!res || res.ok === false) { alert(res && res.reason === 'has-children' ? '하위 문장이 있는 노드는 삭제할 수 없습니다.' : res && res.reason === 'seed' ? 'SEED 는 삭제할 수 없습니다.' : '삭제할 수 없습니다.'); return; }
-    lastAdded = lastAdded.filter((x) => !res.removed.includes(x));
-    targetId = parentId && tree.nodes.has(parentId) ? parentId : tree.roots[0];
-    commit({ strategy: `삭제 (${res.removed.length}개${res.softDeleted ? ', soft delete' : ''}, 주변 노드는 이동 없음)`, moved: 0, movedIds: [], maxDisp: 0, totalDisp: 0, growth: 0 }, []);
-  }
+  // participant 는 새 문장 추가(child) 만 한다. 기존 문장 수정 / 삭제는 admin.html 에서만 가능하다 (이 화면에는 해당 코드 경로가 없다).
 
   // ── 드래그로 화면 이동 / 클릭으로 문장 쓰기 ─────────────────────────
   // 마우스로 빈 곳이든 문장 위든 누른 채 끌면 TREE 가 옆(위/아래)으로 이동한다(스크롤). 거의 안 움직이고 놓으면 클릭 → 문장 쓰기 창.
@@ -597,50 +471,6 @@
     if (drawer.isOpen() && !dlg.open) drawer.close();
   });
 
-  // ── 테스트 fixture (개발용): TEST_SENTENCES 100개를 solver 없이 직접 배치한다. theme 은 평가용 표시일 뿐 알고리즘 입력이 아니다 ──
-  const themeByText = new Map(Object.values(window.PlantTreeTestSentences.TEST_SENTENCES).flat().map((d) => [d.text, d.theme]));
-  $('#rel-fixture').onclick = () => {
-    if (!confirm('현재 트리를 지우고 테스트 문장 100개(SEED 4개 × 25)로 바꿀까요?')) return;
-    cancelAnim();
-    const fx = window.PlantTreeTestFixture.buildFixture({ PlantTree, measure, nodeMode: NODE_MODE, solver: SOLVER });
-    tree = fx.tree; targetId = tree.roots[0]; lastAdded = []; prevCanvas = null; frameState = null;
-    commit(null, []); frameInitial();
-    const st = fx.stats, el = $('#rel-status'); el.hidden = false;
-    el.textContent = `문장 ${st.total}개 (${Object.values(st.perTree).join(' / ')}) · 생성 ${st.ms.toFixed(1)}ms · 충돌 ${st.conflicts} · solver 미사용`;
-  };
-
-  // ── 관련 문장 찾기 (개발용, read-only 분석: tree / layout / solver / 저장과 무관) ──
-  $('#rel-find').onclick = () => {
-    const out = $('#rel-results'); out.textContent = ''; $('#rel-compose').hidden = true;
-    const sel = tree.nodes.get(targetId);
-    if (!sel || !sel.parentId) { out.textContent = '먼저 기존 문장을 선택하세요.'; return; }
-    const res = window.PlantTreeRelated.findRelatedSentences({ tree, selectedNodeId: targetId, newSentence: $('#rel-new').value, limit: 5, seeds: Seeds.byId });
-    if (!res.length) { out.textContent = '관련 문장이 없습니다.'; return; }
-    const ol = document.createElement('ol');
-    for (const r of res) {
-      const li = document.createElement('li'), t = document.createElement('div'), m = document.createElement('div');
-      t.textContent = '"' + r.text + '"';
-      m.className = 'meta';
-      m.textContent = `TREE: ${r.seedName}\nscore ${r.score} = semantic ${r.semanticScore} + sameTree ${r.sameTreeBonus} + dist ${r.treeDistanceBonus}` + (r.matched.length ? `\nmatched: ${r.matched.join(', ')}` : '') + (themeByText.has(r.text) ? `\ntheme(평가용): ${themeByText.get(r.text)}` : '');
-      m.style.whiteSpace = 'pre-wrap';
-      li.append(t, m); ol.appendChild(li);
-    }
-    out.appendChild(ol);
-    // 출력 순서 미리보기: related 1..N → selected → new (원문 그대로; debug 정보는 별도 라벨)
-    const div = window.PlantTreeRelated.findDiverseRelated({ tree, selectedNodeId: targetId, newSentence: $('#rel-new').value, count: CFG.RELATED_OUTPUT_COUNT, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId,
-      nearDuplicateThreshold: CFG.NEAR_DUPLICATE_THRESHOLD, nearDuplicatePenalty: CFG.NEAR_DUPLICATE_PENALTY });
-    const comp = window.PlantTreeRelated.composeOutput({ relatedSentences: div, relatedCount: CFG.RELATED_OUTPUT_COUNT, corpus: window.PlantTreeRelated.corpusOf(tree),
-      selectedSentence: { id: targetId, text: sel.text, name: sel.name }, newSentence: { text: $('#rel-new').value, name: '' }, context: CFG.CONTEXT });
-    const cl = $('#rel-compose ol'); cl.textContent = '';
-    comp.sentences.forEach((text, i) => {
-      const li = document.createElement('li'), d = comp.debug[i];
-      li.textContent = text;
-      const tag = document.createElement('span'); tag.className = 'meta'; tag.textContent = '  [' + d.role + ']';
-      li.appendChild(tag); cl.appendChild(li);
-    });
-    $('#rel-compose').hidden = false;
-  };
-
   svg.addEventListener('click', async (e) => {
     const g = e.target.closest('.node');
     if (!g) return;
@@ -650,69 +480,18 @@
     openEditor(g.dataset.id);
   });
 
-  // ── 패널 버튼 ────────────────────────────────────────────────
-  if (!CFG.SHOW_DELETE_BUTTON) document.querySelectorAll('[data-act=undo-add],[data-act=delete-target]').forEach((b) => (b.hidden = true));
-  $('#hl').addEventListener('change', render);
-  $('#dbg').addEventListener('change', render);
-  $('#panel').addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-act]'); if (!btn) return;
-    const n = +btn.dataset.n || 1;
-    if (offline && !['center', 'export'].includes(btn.dataset.act)) return;   // 장애 중 개발 패널의 TREE 변경 버튼도 차단
-    switch (btn.dataset.act) {
-      case 'add': addMany(targetId, n); break;
-      case 'seed-child': targetId = tree.rootOf(targetId) || tree.roots[0]; addMany(targetId, 1); break;
-      case 'mid': targetId = pickMiddleNode().id; addMany(targetId, 1); break;
-      case 'tight': targetId = pickTightNode().id; addMany(targetId, 1); break;
-      case 'demo': {
-        const mid = demoDense(); addMany(mid.id, 2); frameInitial(); break;
-      }
-      case 'undo-add': {
-        while (lastAdded.length && !tree.nodes.has(lastAdded[lastAdded.length - 1])) lastAdded.pop();
-        const id = lastAdded.pop(); if (id) deleteNode(id);
-        break;
-      }
-      case 'delete-target': deleteNode(targetId); break;
-      case 'random': {
-        const agg = { strategy: '랜덤', moved: 0, maxDisp: 0, totalDisp: 0, growth: 0, movedIds: [], batch: n };
-        const strategies = {}, grown = [];
-        cancelAnim(); const from = snapshotPositions();
-        for (let i = 0; i < n; i++) {
-          const ids = tree.solid.map((x) => x.id);
-          const inner = tree.solid.filter((x) => x.children.length).map((x) => x.id);
-          const pid = inner.length && Math.random() < 0.6 ? pick(inner) : pick(ids);
-          const r = tree.addChild(pid, { text: sample(), name: '' });
-          if (r.unresolved) { agg.unresolvedCount = (agg.unresolvedCount || 0) + 1; continue; }   // atomic: 변경 없음
-          lastAdded.push(r.node.id); grown.push(r.node.id);
-          const k = r.strategy.split('/')[0]; strategies[k] = (strategies[k] || 0) + 1;
-          if (r.forest && r.forest.success) (agg.forest = agg.forest || []).push(r.forest);
-          agg.moved += r.moved; agg.maxDisp = Math.max(agg.maxDisp, r.maxDisp); agg.totalDisp += r.totalDisp; agg.growth += r.growth;
-        }
-        agg.strategy = Object.entries(strategies).map(([k, v]) => `${k}×${v}`).join(' ');
-        commit(agg, [], from, grown);
-        break;
-      }
-      case 'reset':
-        if (!confirm('모든 노드를 지우고 SEED 4개로 초기화할까요?')) break;
-        tree = newTree(); targetId = tree.roots[0]; lastAdded = []; prevCanvas = null; frameState = null;
-        commit(null, []); frameInitial(); break;
-      case 'export': {
-        const json = JSON.stringify(tree.toJSON());
-        (navigator.clipboard ? navigator.clipboard.writeText(json) : Promise.reject()).then(
-          () => alert('JSON 을 클립보드에 복사했습니다.'), () => prompt('JSON', json));
-        break;
-      }
-      case 'import': {
-        const raw = prompt('JSON 붙여넣기'); if (!raw) break;
-        try { tree = PlantTree.fromJSON(JSON.parse(raw), { measure, nodeMode: NODE_MODE, solver: SOLVER }); targetId = tree.roots[0]; lastAdded = []; prevCanvas = null; frameState = null; commit(null, []); frameInitial(); }
-        catch (err) { alert('불러오기 실패: ' + err.message); }
-        break;
-      }
-      case 'center': scrollToSeed(tree.rootOf(targetId)); break;   // 명시적 이동: 선택한 노드가 속한 TREE 의 SEED
-    }
-  });
-
-  // 외부(테스트/콘솔)에서 접근 가능하게
-  window.plantTreeLab = { nodeMode: NODE_MODE, solver: SOLVER, get tree() { return tree; }, render, addMany, demoDense };
+  // ── Layout Lab (개발 도구): admin.html 의 iframe(index.html?lab=1)에서만 mount 한다. 일반 participant 실행에서는 파일도 불러오지 않고 handler 도 연결하지 않는다 ──
+  const labMode = (() => { try { return new URLSearchParams(location.search).has('lab') && window.parent !== window && /\/admin\.html$/.test(window.parent.location.pathname); } catch (e) { return false; } })();
+  const loadScript = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load failed: ' + src)); document.head.appendChild(s); });
+  async function mountLab() {
+    for (const f of ['src/test-sentences.js', 'src/test-fixture.js', 'src/layout-lab.js']) await loadScript(f);
+    window.PlantTreeLayoutLab.mount({
+      dev, PlantTree, Seeds, measure, NODE_MODE, SOLVER, NODE_FONT, newTree, commit, cancelAnim, snapshotPositions, render, frameInitial, scrollToSeed,
+      get tree() { return tree; }, set tree(v) { tree = v; }, get targetId() { return targetId; }, set targetId(v) { targetId = v; },
+      get lastAdded() { return lastAdded; }, set lastAdded(v) { lastAdded = v; }, get lastReport() { return lastReport; }, get offline() { return offline; },
+      resetView() { prevCanvas = null; frameState = null; },   // 초기화 / 불러오기 후 camera 를 다시 framing
+    });
+  }
 
   async function boot() {
     try { const r = await repo.load(); tree = parseTree(r.tree) || newTree(); } catch (e) { tree = newTree(); }
@@ -720,6 +499,7 @@
     booted = true;
     render();
     frameInitial();
+    if (labMode) mountLab().catch((e) => console.error('Layout Lab', e));
     if (isDefaultVariant) { if (repo.version === null) setOffline(true); setTimeout(monitor, CFG.CONNECTION.CHECK_INTERVAL_MS); }   // 서버 없이 시작해도 localStorage cache 로 읽기 전용 표시
   }
   boot();
