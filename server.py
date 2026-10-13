@@ -22,6 +22,14 @@ plant-tree-design 로컬 서버 (표준 라이브러리만 사용).
      backup JSON : { "backupVersion": 1, "createdAt", "treeVersion", "treeUpdatedAt", "tree" }
  - POST /api/restore : { "backup": {...} } → 검증 통과 시, 한 트랜잭션 안에서 (1) 현재 상태를 pre-restore-<stamp>.json 으로 자동 백업 (2) tree 를 교체하고 version 을 current+1 로 올린다
      (과거 version 으로 되돌리지 않는다 → participant 의 409 보호 / 폴링 갱신이 그대로 동작). 검증/백업/DB 저장 중 하나라도 실패하면 아무것도 바꾸지 않는다. exports/prints 는 건드리지 않는다.
+ - 쓰기 권한 (token 기반 역할; Host allow-list 와는 별개 — 둘 다 통과해야 쓸 수 있다):
+     --participant-token / --admin-token (또는 환경변수 PLANT_TREE_PARTICIPANT_TOKEN / PLANT_TREE_ADMIN_TOKEN; CLI 가 우선). token 은 코드 / DB / git 에 저장하지 않고 log 에도 쓰지 않는다.
+     쓰기 요청은 `Authorization: Bearer <token>` 으로 역할을 판정한다.  viewer(token 없음) = GET 만.  participant = 새 child 문장 1개 추가(PUT /api/tree, 서버가 diff 검증)와 POST /api/save-print.
+     admin = 전체 쓰기 (PUT /api/tree 전체 / POST /api/backup / POST /api/restore / POST /api/save-print).  token 이 하나도 설정되지 않으면 인증 없이 기존처럼 동작한다 (개발용; 시작 시 경고).
+     401 = token 없음 / 틀림,  403 = 유효한 token 이지만 그 역할에 권한 없음 (또는 participant 가 허용되지 않은 변경),  409 = version conflict.
+ - 읽기 정책: GET /api/tree 와 /api/role 은 token 없이 공개.  GET /api/prints* (출력 기록 PNG / JSON: 참여자 문장과 이름)는 admin 전용 (viewer 401, participant 403).
+     프로젝트 폴더를 정적 serving 하지만 data/ (SQLite) · exports/ · backups/ · .git/ 은 정적으로 내보내지 않는다 (404) — 읽으려면 위 API 를 거쳐야 한다.
+ - GET /api/role : (읽기 전용) 현재 요청의 역할 { ok, role: "viewer"|"participant"|"admin"|"open", authRequired }. 틀린 token 이면 401. client 가 '권한 없음' 과 '서버 장애' 를 구분하는 데 쓴다.
  - 쓰기 endpoint 가 있으므로 기본으로 127.0.0.1 에만 bind 한다.
  - 쓰기 요청(PUT/POST)은 Host header 의 hostname 이 허용 목록에 있어야 한다 (DNS rebinding 방지). 기본 허용: localhost / 127.0.0.1 / ::1.
      LAN 에 공개할 때는 서버 컴퓨터의 LAN 주소를 명시한다 (여러 번 지정 가능, port 는 쓰지 않는다):
@@ -30,6 +38,8 @@ plant-tree-design 로컬 서버 (표준 라이브러리만 사용).
 import argparse
 import base64
 import binascii
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -135,20 +145,26 @@ def get_tree_state(db_path):
     return {"version": row[0], "updatedAt": row[1], "tree": json.loads(row[2])}
 
 
-def put_tree_state(db_path, base_version, tree):
+def put_tree_state(db_path, base_version, tree, validator=None):
     """base_version 이 현재 version 과 같을 때만 저장한다 (BEGIN IMMEDIATE 로 check-and-set 이 원자적).
-    → ("ok", newVersion, updatedAt) | ("conflict", currentVersion, None)"""
+    validator(oldTreeOrNone, newTree) → 거절 사유(str) | None.  version 이 맞은 뒤 같은 transaction 안에서 실행되므로 검증한 상태 = 덮어쓰는 상태다 (stale 이면 검증 전에 409).
+    → ("ok", newVersion, updatedAt) | ("conflict", currentVersion, None) | ("forbidden", reason, None)"""
     now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
     data = json.dumps(tree, ensure_ascii=False)
     conn = db_connect(db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            row = conn.execute("SELECT version FROM tree_state WHERE id = 1").fetchone()
+            row = conn.execute("SELECT version, data FROM tree_state WHERE id = 1").fetchone()
             current = row[0] if row else 0
             if current != base_version:
                 conn.execute("ROLLBACK")
                 return "conflict", current, None
+            if validator:
+                reason = validator(json.loads(row[1]) if row else None, tree)
+                if reason:
+                    conn.execute("ROLLBACK")
+                    return "forbidden", reason, None
             if row:
                 conn.execute("UPDATE tree_state SET version = ?, updated_at = ?, data = ? WHERE id = 1", (current + 1, now, data))
             else:
@@ -163,6 +179,135 @@ def put_tree_state(db_path, base_version, tree):
         return "ok", current + 1, now
     finally:
         conn.close()
+
+
+# ── 쓰기 권한: token → 역할, participant 변경 검증 ─────────────────────────
+TOKEN_ENV = {"participant": "PLANT_TREE_PARTICIPANT_TOKEN", "admin": "PLANT_TREE_ADMIN_TOKEN"}
+MIN_TOKEN_LEN = 8
+MAX_SENTENCE_LEN, MAX_NAME_LEN = 2000, 200
+
+
+class Auth:
+    """Bearer token → 역할. token 은 sha256 digest 로만 들고 있고 (compare_digest 로 비교), 어디에도 출력하지 않는다. token 이 하나도 없으면 enabled=False (개발용: 인증 없음)."""
+
+    def __init__(self, participant=None, admin=None):
+        self._digest = {r: hashlib.sha256(t.encode("utf-8")).digest() for r, t in (("participant", participant), ("admin", admin)) if t}
+
+    @property
+    def enabled(self):
+        return bool(self._digest)
+
+    def configured(self):
+        return sorted(self._digest)
+
+    def role_of(self, header):
+        """Authorization header → "admin" | "participant" | None (header 없음 / 형식 오류 / 틀린 token)"""
+        h = (header or "").strip()
+        if not h[:7].lower() == "bearer ":
+            return None
+        given = hashlib.sha256(h[7:].strip().encode("utf-8")).digest()
+        found = None
+        for role, digest in self._digest.items():      # 모두 비교한다 (조기 종료 없음)
+            if hmac.compare_digest(given, digest):
+                found = role
+        return found
+
+
+def make_auth(participant, admin):
+    """CLI 값 → 환경변수 순으로 token 을 정하고 검증한다. 잘못되면 ValueError."""
+    p = participant if participant is not None else os.environ.get(TOKEN_ENV["participant"])
+    a = admin if admin is not None else os.environ.get(TOKEN_ENV["admin"])
+    p, a = (p or None), (a or None)
+    for name, t in (("participant", p), ("admin", a)):
+        if t is not None and len(t) < MIN_TOKEN_LEN:
+            raise ValueError("%s token must be at least %d characters" % (name, MIN_TOKEN_LEN))
+    if p is not None and p == a:
+        raise ValueError("participant and admin tokens must be different")
+    return Auth(p, a)
+
+
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and v not in (float("inf"), float("-inf"))
+
+
+NODE_DOMAIN_FIELDS = ("id", "parentId", "text", "name", "seq", "deleted")     # 의미 데이터: participant 는 기존 node 의 이 값을 바꿀 수 없다
+NODE_LAYOUT_FIELDS = ("dx", "level")                                          # layout 데이터: solver / reflow 때문에 기존 node 도 바뀔 수 있다 (유한한 숫자만)
+NODE_KNOWN_FIELDS = NODE_DOMAIN_FIELDS + NODE_LAYOUT_FIELDS
+
+
+def validate_participant_change(old, new):
+    """participant 가 PUT 한 TREE 가 '새 child 문장 1개 추가' 인지 검증한다. → 거절 사유(str) | None (허용)
+    허용: 기존 node 전부 유지 (domain 필드 동일), layout(dx / level)만 변경 가능, 새 node 정확히 1개 (기존 살아 있는 node 또는 SEED 의 child).
+    old 가 None (서버가 아직 비어 있음) 이면 SEED(root)들 + 새 문장 1개로 시작하는 경우만."""
+    nodes, roots = new.get("nodes"), new.get("roots")
+    if not (isinstance(nodes, list) and isinstance(roots, list)) or not all(isinstance(n, dict) and isinstance(n.get("id"), str) for n in nodes):
+        return "malformed tree"
+    ids = [n["id"] for n in nodes]
+    if len(set(ids)) != len(ids):
+        return "duplicate node id"
+    top_keys = {k: v for k, v in new.items() if k not in ("nodes", "roots", "nextId", "nextSeq")}
+    old_nodes = {n["id"]: n for n in old["nodes"]} if old else {}
+    if old:
+        if old.get("roots") != roots:
+            return "roots changed"
+        if {k: v for k, v in old.items() if k not in ("nodes", "roots", "nextId", "nextSeq")} != top_keys:
+            return "tree metadata changed"
+        for k in ("nextId", "nextSeq"):
+            if k in old and not (_is_int(new.get(k)) and new[k] >= old[k]):
+                return "%s must not decrease" % k
+    for n in nodes:
+        for k in NODE_LAYOUT_FIELDS:
+            if k in n and not _is_num(n[k]):
+                return "layout value must be a finite number"
+    removed = [i for i in old_nodes if i not in set(ids)]
+    if removed:
+        return "existing node removed"
+    added = [n for n in nodes if n["id"] not in old_nodes]
+    for n in nodes:
+        o = old_nodes.get(n["id"])
+        if o is None:
+            continue
+        for k in NODE_DOMAIN_FIELDS:
+            a, b = o.get(k), n.get(k)
+            if k == "deleted":
+                a, b = bool(a), bool(b)
+            if a != b:
+                return "existing node %s changed" % k
+        extra = {k for k in set(o) | set(n) if k not in NODE_KNOWN_FIELDS}
+        if any(o.get(k) != n.get(k) for k in extra):
+            return "existing node has changed fields"
+    if old is None:
+        sentences = [n for n in added if n.get("parentId") is not None]
+        seeds = [n for n in added if n.get("parentId") is None]
+        if sorted(n["id"] for n in seeds) != sorted(roots):
+            return "initial tree must consist of its roots plus one sentence"
+        added = sentences
+    if len(added) != 1:
+        return "exactly one new sentence is allowed (got %d)" % len(added)
+    n = added[0]
+    if set(n) - set(NODE_KNOWN_FIELDS):
+        return "new node has unexpected fields"
+    if n.get("parentId") is None or n["parentId"] not in ({i for i in ids} if old is None else old_nodes):
+        return "new sentence must be a child of an existing node"
+    parent = old_nodes.get(n["parentId"]) if old else next((x for x in nodes if x["id"] == n["parentId"]), None)
+    if old and bool(parent.get("deleted")):
+        return "parent is deleted"
+    if old is None and parent.get("parentId") is not None:
+        return "initial sentence must be a child of a root"
+    if bool(n.get("deleted")):
+        return "new sentence must not be deleted"
+    if not (isinstance(n.get("text"), str) and n["text"].strip()) or len(n["text"]) > MAX_SENTENCE_LEN:
+        return "invalid sentence text"
+    if not isinstance(n.get("name", ""), str) or len(n.get("name") or "") > MAX_NAME_LEN:
+        return "invalid name"
+    if old:
+        if not _is_int(n.get("seq")) or any(_is_int(o.get("seq")) and n["seq"] <= o["seq"] for o in old_nodes.values()):
+            return "new sentence seq must be greater than existing ones"
+    return None
 
 
 # ── TREE 백업 / 복원 ──────────────────────────────────────────────────────
@@ -262,6 +407,7 @@ def restore_tree_state(db_path, backups_dir, tree):
         conn.close()
 
 
+BLOCKED_STATIC = ("data", "exports", "backups", ".git")     # 정적 serving 에서 제외 (SQLite / 출력 기록 / 백업 / git)
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
@@ -373,8 +519,9 @@ def safe_print_path(exports_dir, name):
     return path
 
 
-def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, allowed_hosts=None, printer=None, print_fn=None):
+def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, allowed_hosts=None, printer=None, print_fn=None, auth=None):
     print_fn = print_fn or print_file
+    auth = auth or Auth()
     allowed = set(allowed_hosts) if allowed_hosts is not None else set(LOCAL_HOSTS)
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
@@ -392,14 +539,59 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
             self.end_headers()
             self.wfile.write(body)
 
+        def send_head(self):
+            """정적 파일 (GET / HEAD 공통): 데이터 폴더는 정적으로 내보내지 않는다."""
+            rel = os.path.relpath(self.translate_path(self.path), ROOT)
+            if rel.split(os.sep)[0] in BLOCKED_STATIC:
+                self.send_error(HTTPStatus.NOT_FOUND, "File not found")
+                return None
+            return super().send_head()
+
+        def _host_ok(self):
+            if host_name(self.headers.get("Host")) not in allowed:     # DNS rebinding 방지 (인증과 별개)
+                self._json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "forbidden host"})
+                return False
+            return True
+
+        def _unauthorized(self):
+            body = json.dumps({"ok": False, "reason": "unauthorized", "error": "authentication required"}).encode("utf-8")
+            self.send_response(HTTPStatus.UNAUTHORIZED)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("WWW-Authenticate", "Bearer")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _authorize(self, allowed_roles):
+            """쓰기 요청의 역할 확인 → 역할 이름 | None (이미 401 / 403 응답을 보냈다). 인증이 꺼져 있으면 "open".
+            401 = token 없음 / 틀림, 403 = 유효한 token 이지만 이 요청을 할 수 없는 역할."""
+            if not auth.enabled:
+                return "open"
+            role = auth.role_of(self.headers.get("Authorization"))
+            if role is None:
+                self._unauthorized()
+                return None
+            if role not in allowed_roles:
+                self._json(HTTPStatus.FORBIDDEN, {"ok": False, "reason": "forbidden", "error": "role %s may not do this" % role})
+                return None
+            return role
+
         def do_GET(self):
             path = self.path.split("?")[0]
+            if path == "/api/role":
+                role = auth.role_of(self.headers.get("Authorization")) if auth.enabled else "open"
+                if auth.enabled and self.headers.get("Authorization") and role is None:
+                    return self._unauthorized()
+                return self._json(HTTPStatus.OK, {"ok": True, "role": role or "viewer", "authRequired": auth.enabled})
             if path == "/api/tree":
                 try:
                     st = get_tree_state(db_path)
                 except (sqlite3.Error, ValueError) as e:
                     return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
                 return self._json(HTTPStatus.OK, dict(st, ok=True))
+            if path == "/api/prints" or path.startswith("/api/prints/"):
+                if self._authorize(("admin",)) is None:      # 출력 기록은 admin 만 읽는다 (viewer 401 / participant 403)
+                    return
             if path == "/api/prints":
                 return self._json(HTTPStatus.OK, {"ok": True, "prints": list_prints(exports_dir)})
             if path.startswith("/api/prints/"):
@@ -440,6 +632,11 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
         def do_PUT(self):
             if self.path.split("?")[0] != "/api/tree":
                 return self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
+            if not self._host_ok():
+                return
+            role = self._authorize(("participant", "admin"))
+            if role is None:
+                return
             payload = self._read_json_body()
             if payload is None:
                 return
@@ -449,15 +646,23 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
             if not (isinstance(tree, dict) and isinstance(tree.get("nodes"), list) and isinstance(tree.get("roots"), list)):
                 return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "tree must be a PlantTree JSON object"})
             try:
-                status, version, updated_at = put_tree_state(db_path, base, tree)
+                status, version, updated_at = put_tree_state(db_path, base, tree, validate_participant_change if role == "participant" else None)
             except sqlite3.Error as e:
                 return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
             if status == "conflict":
                 return self._json(HTTPStatus.CONFLICT, {"ok": False, "reason": "version-conflict", "currentVersion": version})
+            if status == "forbidden":     # participant 가 허용되지 않은 변경 (기존 문장 수정 / 삭제 / 교체 …) — 서버 데이터는 그대로
+                log("participant write rejected: %s" % version)
+                return self._json(HTTPStatus.FORBIDDEN, {"ok": False, "reason": "forbidden", "error": "participant may only add one new sentence: %s" % version})
             return self._json(HTTPStatus.OK, {"ok": True, "version": version, "updatedAt": updated_at})
 
         def do_POST(self):
             route = self.path.split("?")[0]
+            if route in ("/api/backup", "/api/restore", "/api/save-print"):
+                if not self._host_ok():
+                    return
+                if self._authorize(("admin",) if route != "/api/save-print" else ("participant", "admin")) is None:
+                    return
             if route == "/api/backup":
                 payload = self._read_json_body(optional=True)
                 if payload is False:
@@ -550,6 +755,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--participant-token", default=None, metavar="TOKEN",
+                    help="전시장 작성 컴퓨터용 token (새 문장 추가 / 자동 출력만 허용). 환경변수 PLANT_TREE_PARTICIPANT_TOKEN 도 가능 (CLI 가 우선). 코드 / DB / log 에 저장하지 않는다")
+    ap.add_argument("--admin-token", default=None, metavar="TOKEN",
+                    help="관리자 token (수정 / 추가 / 삭제 / backup / restore 전체 쓰기). 환경변수 PLANT_TREE_ADMIN_TOKEN 도 가능. participant token 과 달라야 한다")
     ap.add_argument("--allowed-host", action="append", default=[], metavar="HOST",
                     help="쓰기 요청(PUT/POST)에 추가로 허용할 Host (예: 서버 컴퓨터의 LAN IP 172.30.1.97). 여러 번 지정 가능. 기본은 localhost / 127.0.0.1 만")
     ap.add_argument("--printer", default=None, metavar="NAME",
@@ -560,10 +769,18 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.printer is not None and not PRINTER_NAME_RE.match(args.printer):
         ap.error("--printer: invalid printer name %r" % args.printer)
+    try:
+        auth = make_auth(args.participant_token, args.admin_token)
+    except ValueError as e:
+        ap.error(str(e))
     db_path = os.path.abspath(args.db)
     init_db(db_path)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(os.path.abspath(args.exports_dir), db_path, os.path.abspath(args.backups_dir), normalize_allowed_hosts(args.allowed_host), args.printer))
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(os.path.abspath(args.exports_dir), db_path, os.path.abspath(args.backups_dir), normalize_allowed_hosts(args.allowed_host), args.printer, auth=auth))
     print("serving %s on http://localhost:%d/  (prints → %s, db → %s, auto-print → %s)" % (ROOT, args.port, os.path.abspath(args.exports_dir), db_path, args.printer or "off"), flush=True)
+    if auth.enabled:
+        print("auth: ON (tokens configured: %s) — viewer 는 GET 만, 쓰기는 Authorization: Bearer <token> 필요" % ", ".join(auth.configured()), flush=True)
+    else:
+        print("auth: OFF — token 이 없으므로 누구나 쓸 수 있습니다 (개발용). 전시에서는 --participant-token / --admin-token 을 지정하세요.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

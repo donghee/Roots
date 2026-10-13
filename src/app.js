@@ -48,13 +48,20 @@
   let prevCanvas = null, frameState = null;   // frameState: camera(ox/폭/높이) — 초기화/불러오기에서만 null 로 리셋(= 다시 framing)
 
   // ── 저장 layer: 서버(SQLite) 우선, localStorage fallback (src/tree-repository.js). 비기본 변형(?nodeSize/solver/font)은 localStorage 만 쓴다 ──
+  const labMode = (() => { try { return new URLSearchParams(location.search).has('lab') && window.parent !== window && /\/admin\.html$/.test(window.parent.location.pathname); } catch (e) { return false; } })();
+  const Auth = window.PlantTreeAuth, authRole = labMode ? 'admin' : 'participant';   // Layout Lab(admin 의 iframe)은 admin token, 일반 participant 화면은 participant token
   const isDefaultVariant = NODE_MODE === 'measured' && SOLVER === CFG.INSERT_SOLVER && NODE_FONT === CFG.NODE_FONT;
-  const repo = window.PlantTreeRepository.createRepository({ storage: localStorage, storageKey: STORAGE_KEY, serverEnabled: isDefaultVariant, strictOffline: true });   // strictOffline: 서버가 확인한 TREE 만 localStorage(cache)에 쓴다
+  const repo = window.PlantTreeRepository.createRepository({ storage: localStorage, storageKey: STORAGE_KEY, serverEnabled: isDefaultVariant, strictOffline: true, getToken: () => Auth.getToken(authRole) });   // strictOffline: 서버가 확인한 TREE 만 localStorage(cache)에 쓴다
   let booted = false, conflictPending = false;
   const parseTree = (json) => { try { return json ? PlantTree.fromJSON(json, { measure, nodeMode: NODE_MODE, solver: SOLVER }) : null; } catch (e) { return null; } };
   function save() {   // → Promise<'saved'|'conflict'|'offline'|'local'> (booted 전이면 undefined)
     if (!booted) return undefined;
-    return repo.save(tree.toJSON()).then((st) => { if (st === 'conflict') onVersionConflict(); else if (st === 'offline') { unsavedLocal = true; setOffline(true); } return st; });
+    return repo.save(tree.toJSON()).then((st) => {
+      if (st === 'conflict') onVersionConflict();
+      else if (st === 'offline') { unsavedLocal = true; setOffline(true); }
+      else if (st === 'unauthorized' || st === 'forbidden') { reloadFromServer(true); notice.show(st === 'unauthorized' ? CFG.UI_TEXT.TOKEN_INVALID : CFG.UI_TEXT.NO_WRITE_PERMISSION); }   // 서버 장애가 아니다: 저장 안 된 문장은 서버 TREE 로 되돌리고 권한 안내만 한다
+      return st;
+    });
   }
   /** 다른 화면(admin 등)이 먼저 저장했다. stale 상태는 서버를 덮어쓰지 않고, 최신 TREE 로 다시 불러온다. 입력창이 열려 있으면 닫힌 뒤에 한다. */
   function onVersionConflict() {
@@ -89,6 +96,26 @@
     const c = await repo.check(CFG.CONNECTION.CHECK_TIMEOUT_MS);
     if (!c.online) { setOffline(true); return false; }
     return true;
+  }
+  // ── 역할 (viewer / participant): 서버의 GET /api/role 로 확인한다. 작성 권한이 없으면(viewer) 문장 node 는 클릭 자체가 안 된다 (SEED 는 가능). 확인 전에는 viewer 로 시작한다 ──
+  let canInteract = !isDefaultVariant;   // 서버 모드가 아니면(비교용 변형) 기존대로
+  function applyRole(info) {
+    if (!info || info.state === 'unreachable') return;   // 서버 장애는 역할을 바꾸지 않는다 (장애 status 는 monitor 가 따로 처리)
+    canInteract = Auth.canWrite(info, 'participant');
+    svg.classList.toggle('viewer', !canInteract);
+  }
+  async function refreshRole() { applyRole(await Auth.fetchRole(authRole)); }
+  svg.classList.toggle('viewer', !canInteract);
+  /** 문장 작성 권한까지 확인 (서버 연결 + 이 기기의 token). 연결 문제는 기존대로 offline 처리하고, 권한 문제(token 없음 / 틀림)는 안내만 한다 — '태양빛을 모으는 중…' 이 아니다. */
+  async function ensureCanWrite(showNotice) {
+    if (!(await ensureOnline())) return false;
+    if (!isDefaultVariant) return true;
+    const info = await Auth.fetchRole(authRole);
+    if (info.state === 'unreachable') { setOffline(true); return false; }
+    if (Auth.canWrite(info, 'participant')) return true;
+    applyRole(info);
+    if (showNotice) notice.show(info.state === 'unauthorized' ? CFG.UI_TEXT.TOKEN_INVALID : CFG.UI_TEXT.NO_WRITE_PERMISSION);   // 저장 도중 권한이 사라진 경우만 안내한다 (viewer 의 클릭은 애초에 막혀 있고 popup 도 없다)
+    return false;
   }
   /** 복구: 서버 최신 TREE 를 state replace 로 반영(reload 없음)하고 status 를 숨긴다. version 이 같고 미저장 변경도 없으면 TREE 는 건드리지 않는다. */
   async function recover(serverVersion) {
@@ -414,7 +441,7 @@
       const { blob } = await renderPrintPng(comp.printData, CFG.ARCHIVE_IMAGE_WIDTH_PX);
       const rasterW = CFG.PRINTER_IMAGE_WIDTH_PX;   // null = archive PNG 를 그대로 출력
       const printBlob = rasterW && rasterW !== CFG.ARCHIVE_IMAGE_WIDTH_PX ? (await renderPrintPng(comp.printData, rasterW)).blob : null;
-      const r = await Print.savePrintArchive({ fetchImpl: (u, o) => fetch(u, o), pngBase64: await blobToBase64(blob), metadata: Object.assign({}, comp.record, { createdAt: new Date().toISOString() }),
+      const r = await Print.savePrintArchive({ fetchImpl: (u, o) => fetch(u, Auth.withAuth(o, authRole)), pngBase64: await blobToBase64(blob), metadata: Object.assign({}, comp.record, { createdAt: new Date().toISOString() }),
         print: true, printPngBase64: printBlob ? await blobToBase64(printBlob) : undefined });
       if (!r.ok) throw new Error(r.error);
       if (r.print && r.print.status === 'failed') throw new Error('print failed: ' + r.print.error);
@@ -425,7 +452,7 @@
     savingPrint = true; $('#pv-save').disabled = true; $('#pv-status').textContent = '';
     try {   // 저장 과정은 tree / composition 데이터를 읽기만 한다 → 실패해도 TREE state 는 그대로
       const { blob, layout } = await renderPrintPng(lastPrint.printData, CFG.ARCHIVE_IMAGE_WIDTH_PX);
-      const r = await Print.savePrintArchive({ fetchImpl: (u, o) => fetch(u, o), pngBase64: await blobToBase64(blob), metadata: Object.assign({}, lastPrint.record, { createdAt: new Date().toISOString() }) });
+      const r = await Print.savePrintArchive({ fetchImpl: (u, o) => fetch(u, Auth.withAuth(o, authRole)), pngBase64: await blobToBase64(blob), metadata: Object.assign({}, lastPrint.record, { createdAt: new Date().toISOString() }) });
       if (!r.ok) throw new Error(r.error);
       $('#pv-status').textContent = CFG.UI_TEXT.SAVE_PRINT_OK + ': exports/prints/' + r.png + ' (+ .json) · ' + layout.width + '×' + layout.height + 'px';
     } catch (e) { pvNotice.show(CFG.UI_TEXT.SAVE_PRINT_FAILED); }
@@ -439,7 +466,7 @@
   async function saveEditor() {
     if (offline || saving) return;
     saving = true;
-    try { if (!(await ensureOnline())) return; } finally { saving = false; }   // 실패하면 창/입력 유지, 저장만 막힘
+    try { if (!(await ensureCanWrite(true))) return; } finally { saving = false; }   // 실패하면 창/입력 유지, 저장만 막힘
     const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
     if (!text) { $('#ed-text').focus(); return; }
     dlg.close();
@@ -503,12 +530,12 @@
     if (!g) return;
     const n = tree.nodes.get(g.dataset.id);
     if (n && !n.parentId) { drawer.open(n.id); targetId = n.id; render(); return; }   // SEED: 문장 입력창이 아니라 식물 정보 drawer (targetId = 개발 패널 버튼의 대상)
-    if (!(await ensureOnline())) return;   // 장애 중에는 새 문장 작성을 시작하지 않는다 (상단 status 가 이유를 알려 준다)
+    if (!canInteract) return;   // viewer: 문장은 선택 / 입력 팝업 없음 (CSS 로 이미 클릭이 안 되고, 여기서도 한 번 더 막는다)
+    if (!(await ensureCanWrite())) return;   // 장애 중 / 작성 권한 없음이면 새 문장 작성을 시작하지 않는다 (장애는 상단 status, 권한은 안내 popup)
     openEditor(g.dataset.id);
   });
 
   // ── Layout Lab (개발 도구): admin.html 의 iframe(index.html?lab=1)에서만 mount 한다. 일반 participant 실행에서는 파일도 불러오지 않고 handler 도 연결하지 않는다 ──
-  const labMode = (() => { try { return new URLSearchParams(location.search).has('lab') && window.parent !== window && /\/admin\.html$/.test(window.parent.location.pathname); } catch (e) { return false; } })();
   const loadScript = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load failed: ' + src)); document.head.appendChild(s); });
   async function mountLab() {
     for (const f of ['src/test-sentences.js', 'src/test-fixture.js', 'src/layout-lab.js']) await loadScript(f);
@@ -526,7 +553,8 @@
     booted = true;
     render();
     frameInitial();
-    if (labMode) mountLab().catch((e) => console.error('Layout Lab', e));
+    if (labMode) Auth.fetchRole('admin').then((info) => { if (Auth.canWrite(info, 'admin')) return mountLab(); }).catch((e) => console.error('Layout Lab', e));   // admin role 이 확인된 경우에만 Lab 을 불러온다
+    if (isDefaultVariant) { refreshRole(); setInterval(refreshRole, 15000); }
     if (isDefaultVariant) { if (repo.version === null) setOffline(true); setTimeout(monitor, CFG.CONNECTION.CHECK_INTERVAL_MS); }   // 서버 없이 시작해도 localStorage cache 로 읽기 전용 표시
   }
   boot();

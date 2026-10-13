@@ -7,7 +7,15 @@
 <link rel="stylesheet" href="src/admin.css">
 </head>
 <body>
+<!-- 관리자 UI 는 admin role 이 서버에서 확인된 뒤에만 아래 template 으로 mount 한다 (그 전에는 UI 도 데이터 fetch 도 Layout Lab iframe 도 없다).
+     권한이 없으면 게이트 문구만 보인다. 관리 코드(admin.js 등)도 확인 뒤에 불러온다. -->
+<main id="gate" aria-live="polite"></main>
+<div id="admin-app" hidden></div>
+
+<template id="admin-template">
 <header><h1>관리자 <small>(읽기 위주 · 1차)</small></h1><a href="./">참여자 화면 →</a></header>
+
+<p id="auth-status" class="empty"></p>
 
 <section id="summary" aria-label="상태 요약"><h2>상태 요약</h2><dl id="summary-list"></dl></section>
 
@@ -64,14 +72,9 @@
     <iframe id="lab-frame" title="Plant Tree — Layout Lab"></iframe>
   </details>
 </section>
+</template>
 
-<script src="src/config.js"></script>
-<script src="src/repair.js"></script>
-<script src="src/forest.js"></script>
-<script src="src/layout.js"></script>
-<script src="src/seeds.js"></script>
-<script src="src/tree-repository.js"></script>
-<script src="src/admin-data.js"></script>
-<script src="src/admin.js"></script>
+<script src="src/auth-client.js"></script>
+<script src="src/admin-gate.js"></script>
 </body>
 </html>

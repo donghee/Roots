@@ -88,6 +88,8 @@
   /* 손가락 커서: macOS 기본 pointing-hand(30×32) 이미지를 2배(60×64)로 쓴다. 문장 위, 빈 화면 위, 드래그 중 모두 동일. hotspot = 집게손가락 끝 (13,8)×2 */
   #viewport { cursor: grab; } #viewport:active { cursor: grabbing; }   /* 빈 화면: 드래그로 이동 (누르고 있는 동안 grabbing) */
   .node { cursor: var(--cursor-finger); }                               /* 문장 / SEED: 클릭 → 문장 쓰기 */
+  /* viewer (작성 token 없음 / 권한 확인 전): 문장 node 는 선택할 수 없다 — 클릭 / hover / 선택 상태 없음. SEED 는 그대로 클릭 가능 (식물 정보 drawer) */
+  svg.viewer .node:not(.seed) { pointer-events: none; cursor: auto; }
   #viewport { user-select: none; -webkit-user-select: none; }
   /* 노드 박스는 화면에 그리지 않는다: 투명 hit area 만 있고, 상태(선택/이동/신규)는 글자 색으로만 표시 */
   .node rect.hit { fill: transparent; stroke: none; }
@@ -196,6 +198,7 @@
 <script src="src/related-sentences.js"></script>
 <script src="src/print.js"></script>
 <script src="src/print-render.js"></script>
+<script src="src/auth-client.js"></script>
 <script src="src/tree-repository.js"></script>
 <script src="src/app.js"></script>
 </body>

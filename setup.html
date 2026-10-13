@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>쓰기 권한 설정</title>
+<style>
+  body { margin: 0; padding: 24px; font: 14px/1.6 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; background: #fff; color: #000; max-width: 520px; }
+  h1 { font-size: 18px; margin: 0 0 8px; } p { margin: 6px 0; } .meta { color: #555; font-size: 12px; }
+  fieldset { border: 1px solid #000; margin: 16px 0; padding: 12px; } label { display: block; margin: 4px 0; }
+  input[type=password] { width: 100%; padding: 6px 8px; border: 1px solid #000; font: inherit; box-sizing: border-box; }
+  button { border: 1px solid #000; background: #fff; padding: 4px 12px; font: inherit; cursor: pointer; } button:hover { background: #eee; }
+  #state { white-space: pre-line; border: 1px dashed #000; padding: 8px; margin-top: 12px; }
+</style>
+</head>
+<body>
+<h1>쓰기 권한 설정</h1>
+<p class="meta">이 기기에서만 쓰는 token 을 한 번 저장합니다. token 은 이 브라우저의 localStorage 에만 저장되고, URL 이나 서버 / git 에는 남지 않습니다. 전시장 작성 컴퓨터에는 participant token, 관리자 기기에는 admin token 을 넣으세요.</p>
+<fieldset>
+  <label><input type="radio" name="role" value="participant" checked> participant (전시장 작성 컴퓨터)</label>
+  <label><input type="radio" name="role" value="admin"> admin (관리자)</label>
+  <label for="token">token</label>
+  <input id="token" type="password" autocomplete="off" spellcheck="false">
+  <p><button type="button" id="save">저장</button> <button type="button" id="clear">이 역할의 token 삭제</button> <button type="button" id="check">서버에서 확인</button></p>
+</fieldset>
+<div id="state"></div>
+<p class="meta"><a href="./">참여자 화면</a> · <a href="admin.html">관리자 화면</a></p>
+<script src="src/auth-client.js"></script>
+<script>
+  const A = window.PlantTreeAuth, $ = (s) => document.querySelector(s), role = () => document.querySelector('input[name=role]:checked').value;
+  async function show() {
+    const lines = ['저장된 token — participant: ' + (A.getToken('participant') ? '있음' : '없음') + ' / admin: ' + (A.getToken('admin') ? '있음' : '없음')];
+    const info = await A.fetchRole(role());
+    lines.push('서버 확인 (' + role() + ' token): ' + (info.state === 'unreachable' ? '서버에 연결할 수 없음' : info.state === 'unauthorized' ? 'token 이 올바르지 않음 (401)' : info.authRequired ? '서버가 인식한 역할 = ' + info.role : '서버에 인증이 꺼져 있음 (token 불필요)'));
+    $('#state').textContent = lines.join('\n');
+  }
+  $('#save').addEventListener('click', () => { const v = $('#token').value.trim(); if (!v) return; A.setToken(role(), v); $('#token').value = ''; show(); });
+  $('#clear').addEventListener('click', () => { A.clearToken(role()); show(); });
+  $('#check').addEventListener('click', show);
+  document.querySelectorAll('input[name=role]').forEach((r) => r.addEventListener('change', show));
+  show();
+</script>
+</body>
+</html>

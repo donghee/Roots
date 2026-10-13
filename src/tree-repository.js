@@ -5,6 +5,7 @@
  *  - load()  : 서버 tree → (서버에 없으면) localStorage 를 서버로 1회 migration → (서버 실패 시) localStorage.
  *  - save()  : localStorage 에도 항상 쓰고, 서버에는 PUT { baseVersion, tree }. 409(version-conflict) 이면 서버를 덮어쓰지 않고
  *              stale 상태가 되어 resync() 전까지 더 이상 PUT 하지 않는다 (오래된 상태는 절대 서버를 덮어쓰지 않는다).
+ *  - 쓰기(PUT)에는 o.getToken() 의 token 을 `Authorization: Bearer` 로 붙인다. 401 → 'unauthorized', 403 → 'forbidden' (서버 장애 'offline' 이 아니고, 409 처럼 stale 이 되지도 않는다).
  *  - URL 은 상대경로('/api/tree') → 개발 컴퓨터 / 전시장 컴퓨터 / 서버가 바뀌어도 frontend 코드는 그대로.
  */
 (function (root, factory) {
@@ -15,10 +16,10 @@
 
   const API = '/api/tree';
 
-  /** @param o { storage, storageKey, serverEnabled?: true, fetchFn?, timeoutMs?: 3000, strictOffline?: false }
+  /** @param o { storage, storageKey, serverEnabled?: true, fetchFn?, timeoutMs?: 3000, strictOffline?: false, getToken?: () => string|null }
    *  strictOffline(participant): 서버가 저장을 확인한 TREE 만 localStorage 에 쓴다 (localStorage = 마지막 정상 TREE cache). 서버 불가 시 save() 는 'offline' 이고 아무것도 쓰지 않는다. */
   function createRepository(o) {
-    const storage = o.storage, key = o.storageKey, enabled = o.serverEnabled !== false, strict = o.strictOffline === true;
+    const getToken = o.getToken || (() => null), storage = o.storage, key = o.storageKey, enabled = o.serverEnabled !== false, strict = o.strictOffline === true;
     const fetchFn = o.fetchFn || (typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null), timeoutMs = o.timeoutMs || 3000;
     let version = null;   // 서버 version (null = 서버와 동기화되지 않음 → localStorage 만 쓴다)
     let stale = false;    // 409 를 받은 뒤 resync() 전까지 true
@@ -31,7 +32,7 @@
       if (!fetchFn) throw new Error('no fetch');
       const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, timer = ctl ? setTimeout(() => ctl.abort(), ms || timeoutMs) : null;
       try {
-        const res = await fetchFn(API, { method, cache: 'no-store', signal: ctl ? ctl.signal : undefined, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+        const res = await fetchFn(API, { method, cache: 'no-store', signal: ctl ? ctl.signal : undefined, headers: body ? Object.assign({ 'Content-Type': 'application/json' }, getToken() ? { Authorization: 'Bearer ' + getToken() } : {}) : undefined, body: body ? JSON.stringify(body) : undefined });
         let json = null;
         try { json = await res.json(); } catch (e) { /* non-json */ }
         return { status: res.status, ok: res.ok, json };
@@ -53,6 +54,7 @@
         const r = await put(local);
         if (r.ok && r.json && r.json.ok) { version = r.json.version; return { tree: local, source: 'migrated' }; }
         if (r.status === 409) { const latest = await resync(); if (latest) return { tree: latest, source: 'server' }; }
+        if (r.status === 401 || r.status === 403) return { tree: local, source: 'local' };   // 서버는 살아 있다 (version 유지) — 쓰기 권한만 없다: 읽기 전용으로 local cache 를 보여 준다
       } catch (e) { /* fallthrough */ }
       version = null;
       return { tree: local, source: 'local' };
@@ -78,7 +80,7 @@
       } catch (e) { return { online: false, version: null }; }
     }
 
-    /** 저장. 절대 throw 하지 않는다. → 'saved' | 'conflict' | 'offline' | 'local' (서버 미사용) */
+    /** 저장. 절대 throw 하지 않는다. → 'saved' | 'conflict' | 'unauthorized'(401) | 'forbidden'(403) | 'offline' | 'local' (서버 미사용) */
     function save(tree) {
       if (!enabled) { writeLocal(tree); return Promise.resolve('local'); }
       if (strict) { if (version === null) return Promise.resolve('offline'); } else { writeLocal(tree); if (version === null) return Promise.resolve('local'); }
@@ -88,6 +90,8 @@
           const r = await put(tree);
           if (r.ok && r.json && r.json.ok) { version = r.json.version; if (strict) writeLocal(tree); return 'saved'; }
           if (r.status === 409) { stale = true; return 'conflict'; }
+          if (r.status === 401) return 'unauthorized';
+          if (r.status === 403) return 'forbidden';
           return 'offline';
         } catch (e) { return 'offline'; }
       };

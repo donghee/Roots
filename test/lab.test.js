@@ -13,7 +13,7 @@ test('participant DOM 에 Layout Lab 요소 없음 / Lab 전용 script 를 정�
 test('participant 코드(app.js)에 Lab handler 없음, Lab 은 admin iframe(?lab=1) 에서만 동적 로드', () => {
   for (const gone of ['rel-find', 'rel-fixture', "data-act", 'demoDense', 'addMany', 'pickTightNode', "'reset'", 'themeByText', 'mode-link']) assert.ok(!app.includes(gone), gone);
   assert.ok(/labMode = .*has\('lab'\).*window\.parent !== window.*admin\\\.html/.test(app));
-  assert.ok(app.includes("'src/layout-lab.js'") && /if \(labMode\) mountLab/.test(app));
+  assert.ok(app.includes("'src/layout-lab.js'") && /if \(labMode\) Auth\.fetchRole\('admin'\)\.then\(\(info\) => \{ if \(Auth\.canWrite\(info, 'admin'\)\) return mountLab/.test(app));
 });
 
 test('Lab 의 TREE 변경은 app.js commit()→save() (PUT baseVersion / 409) 를 거치고, 서버를 직접 호출하지 않음', () => {

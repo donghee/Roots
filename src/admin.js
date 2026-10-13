@@ -9,7 +9,7 @@
     return e;
   };
   const search = location.search;
-  const repo = window.PlantTreeRepository.createRepository({ storage: localStorage, storageKey: D.storageKey(search).key, serverEnabled: D.storageKey(search).isDefault, strictOffline: true });
+  const repo = window.PlantTreeRepository.createRepository({ storage: localStorage, storageKey: D.storageKey(search).key, serverEnabled: D.storageKey(search).isDefault, strictOffline: true, getToken: () => window.PlantTreeAuth.getToken('admin') });
   // 수정 / 추가의 text 측정은 participant 화면(app.js)과 같은 canvas 설정을 쓴다 → 같은 box 크기 / 같은 layout
   const CFG = window.PlantTreeConfig, fontFamily = CFG.NODE_FONT_STACKS[CFG.NODE_FONT], mctx = document.createElement('canvas').getContext('2d'), mcache = new Map();
   const measure = (s, weight) => {
@@ -18,7 +18,7 @@
     return w;
   };
   const toTree = (json) => D.treeFromJSON(json, search, measure);
-  let tree = null, rows = [], prints = [], printsFailed = false;
+  let tree = null, rows = [], prints = [], printsFailed = false, canWrite = true;   // 이 코드는 admin-gate.js 가 admin role 을 확인한 뒤에만 불러온다. 이후 권한을 잃으면 refreshAuth 가 화면을 다시 게이트로 돌린다
 
   const seedOptions = (sel) => {
     sel.append(el('option', { value: 'all' }, '전체'));
@@ -42,7 +42,7 @@
     body.textContent = '';
     for (const r of list) {
       const btn = el('button', { type: 'button' }, '삭제'), editBtn = el('button', { type: 'button', class: 'a-edit' }, '수정'), addBtn = el('button', { type: 'button', class: 'a-add' }, '새 문장 추가');
-      if (r.deleted) { btn.disabled = true; editBtn.disabled = true; addBtn.disabled = true; }
+      if (r.deleted || !canWrite) { btn.disabled = true; editBtn.disabled = true; addBtn.disabled = true; }
       btn.addEventListener('click', () => onDelete(r));
       editBtn.addEventListener('click', () => openDialog('edit', r));
       addBtn.addEventListener('click', () => openDialog('add', r));
@@ -60,7 +60,7 @@
     if (!res.ok) { alert(D.DELETE_MESSAGES[res.reason] || '삭제할 수 없습니다.'); return; }
     const st = await saveTree(before);
     if (st === 'conflict') { alert(D.DELETE_MESSAGES.conflict); return; }
-    if (st !== 'saved') alert(D.EDIT_MESSAGES['save-failed']);
+    if (st !== 'saved') alert(D.EDIT_MESSAGES[st === 'unauthorized' || st === 'forbidden' ? st : 'save-failed']);
   }
 
   /** 변경한 tree 를 PUT /api/tree { baseVersion } 로 저장. 성공이 아니면 (409 / 서버 오류) 서버의 최신 TREE 를 다시 불러와 화면을 서버와 일치시킨다 (서버 데이터는 덮어쓰지 않는다). → 'saved' | 'conflict' | 'offline' */
@@ -91,12 +91,36 @@
       if (!res.ok) { $('#a-error').hidden = false; $('#a-error').textContent = D.EDIT_MESSAGES[res.reason] || '저장할 수 없습니다.'; return; }
       const st = await saveTree(before);
       if (st === 'saved') { dlg.close(); return; }
-      $('#a-error').hidden = false; $('#a-error').textContent = st === 'conflict' ? D.DELETE_MESSAGES.conflict : D.EDIT_MESSAGES['save-failed'];
+      $('#a-error').hidden = false; $('#a-error').textContent = st === 'conflict' ? D.DELETE_MESSAGES.conflict : D.EDIT_MESSAGES[st === 'unauthorized' || st === 'forbidden' ? st : 'save-failed'];
     } finally { dlgBusy = false; }
   });
 
+  // ── archive PNG: <img src> 는 Authorization header 를 붙일 수 없다 → 인증 fetch → blob → object URL. 화면에 보일 때 한 장씩 불러오고, 다시 그리거나 페이지를 떠날 때 revoke 한다 ──
+  const objectUrls = new Set();
+  const revokeAll = () => { for (const u of objectUrls) URL.revokeObjectURL(u); objectUrls.clear(); };
+  window.addEventListener('pagehide', revokeAll);
+  const pngUrl = (name) => '/api/prints/' + encodeURIComponent(name);
+  const io = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting) { io.unobserve(e.target); e.target.loadPng(); } }, { rootMargin: '200px' }) : null;
+  function printImage(name) {
+    const img = el('img', { alt: name }), a = el('a', { target: '_blank', rel: 'noopener' }, img);
+    let started = false;
+    a.loadPng = async () => {
+      if (started) return; started = true;
+      try {
+        const res = await fetch(pngUrl(name), Auth.withAuth({ cache: 'no-store' }, 'admin'));
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const url = URL.createObjectURL(await res.blob());
+        if (!a.isConnected) { URL.revokeObjectURL(url); return; }   // 그 사이 목록이 다시 그려졌다
+        objectUrls.add(url); img.src = url; a.href = url;
+      } catch (e) { img.replaceWith(document.createTextNode('이미지를 불러오지 못했습니다')); }
+    };
+    if (io) io.observe(a); else a.loadPng();
+    return a;
+  }
+
   function renderPrints() {
     const list = D.filterPrints(D.sortPrints(prints), $('#p-tree').value), ul = $('#p-list');
+    revokeAll();   // 이전 목록의 object URL 정리
     ul.textContent = '';
     for (const p of list) {
       const png = p.files && p.files.png;
@@ -104,7 +128,7 @@
       for (const s of p.sentences || []) sentences.append(el('li', {}, s.text || ''));
       const authors = (p.authors && p.authors.length ? p.authors.join(', ') : '') || p.attributionText || '—';
       ul.append(el('li', {},
-        png ? el('a', { href: '/api/prints/' + encodeURIComponent(png), target: '_blank' }, el('img', { src: '/api/prints/' + encodeURIComponent(png), alt: png, loading: 'lazy' })) : el('div', {}, '이미지 없음'),
+        png ? printImage(png) : el('div', {}, '이미지 없음'),
         el('div', {},
           el('div', {}, el('strong', {}, p.seedName || p.seedId || '—'), ' ', el('span', { class: 'meta' }, p.createdAt || '')),
           el('div', { class: 'meta' }, '작성자: ' + authors + ' · ' + (png || '—')),
@@ -118,8 +142,10 @@
   // ── TREE 백업 / 복원 (서버: POST /api/backup, /api/restore). 출력 기록(exports/prints)과는 별개 ──
   const bMsg = (t) => { const m = $('#b-msg'); m.hidden = !t; m.textContent = t || ''; };
   const post = async (url, body) => {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const res = await fetch(url, window.PlantTreeAuth.withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }, 'admin'));
     let json = null; try { json = await res.json(); } catch (e) { /* non-json */ }
+    if (res.status === 401) throw new Error(D.EDIT_MESSAGES.unauthorized);   // 권한 문제는 서버 장애가 아니다
+    if (res.status === 403) throw new Error(D.EDIT_MESSAGES.forbidden);
     if (!res.ok || !json || json.ok !== true) throw new Error((json && json.error) || 'HTTP ' + res.status);
     return json;
   };
@@ -156,7 +182,22 @@
   $('#s-query').addEventListener('input', renderSentences);
   $('#p-tree').addEventListener('change', renderPrints);
 
+  // ── 쓰기 권한 표시: admin token 이 서버에서 admin 으로 인정될 때만 쓰기 버튼이 켜진다 (읽기는 token 없이 된다). 401 / 403 은 서버 장애가 아니다 ──
+  const Auth = window.PlantTreeAuth;
+  async function refreshAuth() {
+    const info = await Auth.fetchRole('admin');
+    if (info.state !== 'unreachable' && !Auth.canWrite(info, 'admin')) { location.reload(); return; }   // 권한을 잃었다 (token 삭제 / 교체 / 서버 token 변경): 관리 화면을 내리고 게이트로 돌아간다
+    canWrite = Auth.canWrite(info, 'admin');
+    const msg = info.state === 'unreachable' ? '서버에 연결할 수 없어 권한을 확인하지 못했습니다.'
+      : canWrite ? (info.authRequired ? '권한: 관리자 (admin token 확인됨)' : '권한: 인증 꺼짐 (서버에 token 이 설정되지 않음)')
+      : '';
+    $('#auth-status').textContent = msg;
+    for (const b of document.querySelectorAll('#b-backup, #b-restore')) b.disabled = !canWrite;
+    renderSentences();   // 행의 [수정] [새 문장 추가] [삭제] 도 권한에 맞춰 다시 그린다
+  }
+  refreshAuth(); setInterval(refreshAuth, 15000);   // 게이트가 이미 확인했다 — 여기서는 상태 문구를 채우고, 이후 권한을 잃으면 게이트로 돌린다
+
   repo.load().then((r) => { tree = toTree(r.tree); rows = D.sentenceRows(tree); renderSummary(); renderSentences(); });
-  D.fetchPrints().then((l) => { prints = l; }, () => { printsFailed = true; $('#p-error').hidden = false; $('#p-error').textContent = '출력 기록을 불러오지 못했습니다 (server.py 로 실행 중인지 확인).'; })
+  D.fetchPrints((u, o) => fetch(u, Auth.withAuth(o, 'admin'))).then((l) => { prints = l; }, () => { printsFailed = true; $('#p-error').hidden = false; $('#p-error').textContent = '출력 기록을 불러오지 못했습니다 (server.py 로 실행 중인지 확인).'; })
     .then(() => { renderSummary(); renderPrints(); });
 })();
