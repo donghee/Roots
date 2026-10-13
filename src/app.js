@@ -52,9 +52,9 @@
   const repo = window.PlantTreeRepository.createRepository({ storage: localStorage, storageKey: STORAGE_KEY, serverEnabled: isDefaultVariant, strictOffline: true });   // strictOffline: 서버가 확인한 TREE 만 localStorage(cache)에 쓴다
   let booted = false, conflictPending = false;
   const parseTree = (json) => { try { return json ? PlantTree.fromJSON(json, { measure, nodeMode: NODE_MODE, solver: SOLVER }) : null; } catch (e) { return null; } };
-  function save() {
-    if (!booted) return;
-    repo.save(tree.toJSON()).then((st) => { if (st === 'conflict') onVersionConflict(); else if (st === 'offline') { unsavedLocal = true; setOffline(true); } });
+  function save() {   // → Promise<'saved'|'conflict'|'offline'|'local'> (booted 전이면 undefined)
+    if (!booted) return undefined;
+    return repo.save(tree.toJSON()).then((st) => { if (st === 'conflict') onVersionConflict(); else if (st === 'offline') { unsavedLocal = true; setOffline(true); } return st; });
   }
   /** 다른 화면(admin 등)이 먼저 저장했다. stale 상태는 서버를 덮어쓰지 않고, 최신 TREE 로 다시 불러온다. 입력창이 열려 있으면 닫힌 뒤에 한다. */
   function onVersionConflict() {
@@ -325,9 +325,10 @@
     lastReport = report;
     movedIds = new Set(report ? report.movedIds : []);
     freshIds = new Set(fresh || []);
-    save();
+    const saved = save();
     const g = grown || fresh;
     if (from && g && g.length) startAnim(from, g); else render();
+    return saved;   // 저장 결과 promise (participant 의 저장 → 출력 순서에 쓴다)
   }
 
   // ── 편집 모달 ────────────────────────────────────────────────
@@ -358,16 +359,21 @@
     $('#print-sheet').style.fontFamily = NODE_FONT_FAMILY; }
 
   // 출력 미리보기 (구현은 유지; participant 팝업의 접근 버튼만 제거했다. 나중에 출력 흐름에서 openPrintPreview 를 연결한다)
+  /** 출력 composition (read-only: tree / 저장과 무관). selectedId 문장에 text/name 을 이을 때의 출력물. 새 문장이 tree 에 들어가기 전의 tree 로 계산해야 자기 자신이 related 로 뽑히지 않는다. */
+  function composeFor(selectedId, text, name) {
+    const rel = Related.findDiverseRelated({ tree, selectedNodeId: selectedId, newSentence: text, count: CFG.RELATED_OUTPUT_COUNT, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId,
+      nearDuplicateThreshold: CFG.NEAR_DUPLICATE_THRESHOLD, nearDuplicatePenalty: CFG.NEAR_DUPLICATE_PENALTY });
+    const sel = tree.nodes.get(selectedId);
+    const out = Related.composeOutput({ relatedSentences: rel, relatedCount: CFG.RELATED_OUTPUT_COUNT, corpus: Related.corpusOf(tree), plant: Related.plantOf(tree, selectedId, Seeds.byId),   // plant = selected 문장의 home SEED (image 경로는 SEED metadata)
+      selectedSentence: { id: selectedId, text: sel.parentId ? sel.text : '', name: sel.name }, newSentence: { text, name }, context: CFG.CONTEXT });
+    const printData = Print.buildPrintData(out, CFG.SITE_TITLE), debugData = Print.buildDebugData(out);
+    return { out, printData, debugData, record: Print.buildArchiveRecord({ out, title: CFG.SITE_TITLE, paperWidthMm: CFG.PRINT.PAPER_WIDTH_MM, archiveImageWidthPx: CFG.ARCHIVE_IMAGE_WIDTH_PX }) };
+  }
   const openPrintPreview = () => {
     const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
     if (!text) { $('#ed-text').focus(); return; }
-    const rel = Related.findDiverseRelated({ tree, selectedNodeId: editing, newSentence: text, count: CFG.RELATED_OUTPUT_COUNT, weight: CFG.RELATED_DIVERSITY_WEIGHT, seeds: Seeds.byId,
-      nearDuplicateThreshold: CFG.NEAR_DUPLICATE_THRESHOLD, nearDuplicatePenalty: CFG.NEAR_DUPLICATE_PENALTY });
-    const sel = tree.nodes.get(editing);
-    const out = Related.composeOutput({ relatedSentences: rel, relatedCount: CFG.RELATED_OUTPUT_COUNT, corpus: Related.corpusOf(tree), plant: Related.plantOf(tree, editing, Seeds.byId),   // plant = selected 문장의 home SEED (image 경로는 SEED metadata)
-      selectedSentence: { id: editing, text: sel.parentId ? sel.text : '', name: sel.name }, newSentence: { text, name }, context: CFG.CONTEXT });
-    const printData = Print.buildPrintData(out, CFG.SITE_TITLE), debugData = Print.buildDebugData(out);
-    lastPrint = { printData, record: Print.buildArchiveRecord({ out, title: CFG.SITE_TITLE, paperWidthMm: CFG.PRINT.PAPER_WIDTH_MM, archiveImageWidthPx: CFG.ARCHIVE_IMAGE_WIDTH_PX }) };
+    const comp = composeFor(editing, text, name), out = comp.out, printData = comp.printData, debugData = comp.debugData;
+    lastPrint = { printData, record: comp.record };
     // 출력 영역: printData 만 사용
     $('#ps-title').textContent = printData.title;
     const body = $('#ps-body'); body.textContent = '';
@@ -391,18 +397,34 @@
 
   const loadImage = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('image load failed')); im.src = src; });
   const blobToBase64 = (blob) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+  /** printData → PNG blob (canvas 직접 렌더링; popup screenshot 아님). widthPx = raster 폭 */
+  async function renderPrintPng(pd, widthPx) {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    const imgEl = pd.plant && pd.plant.image ? await loadImage(pd.plant.image).catch(() => null) : null;
+    const mctx = document.createElement('canvas').getContext('2d');
+    const layout = PrintRender.layoutPrint(pd, { print: CFG.PRINT, widthPx, fontFamily: NODE_FONT_FAMILY,
+      measure: (t, f) => { mctx.font = f; return mctx.measureText(t).width; }, image: imgEl && { width: imgEl.naturalWidth, height: imgEl.naturalHeight } });
+    const canvas = PrintRender.renderToCanvas(document.createElement('canvas'), layout, imgEl);
+    const blob = await new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'));
+    return { blob, layout };
+  }
+  /** TREE 저장 성공 뒤에만 호출: archive(PNG+JSON) 저장 → 서버가 같은 PNG 를 프린터로 출력. 어느 단계가 실패해도 TREE / archive 는 그대로, 재시도하지 않는다. */
+  async function archiveAndPrint(comp) {
+    try {
+      const { blob } = await renderPrintPng(comp.printData, CFG.ARCHIVE_IMAGE_WIDTH_PX);
+      const rasterW = CFG.PRINTER_IMAGE_WIDTH_PX;   // null = archive PNG 를 그대로 출력
+      const printBlob = rasterW && rasterW !== CFG.ARCHIVE_IMAGE_WIDTH_PX ? (await renderPrintPng(comp.printData, rasterW)).blob : null;
+      const r = await Print.savePrintArchive({ fetchImpl: (u, o) => fetch(u, o), pngBase64: await blobToBase64(blob), metadata: Object.assign({}, comp.record, { createdAt: new Date().toISOString() }),
+        print: true, printPngBase64: printBlob ? await blobToBase64(printBlob) : undefined });
+      if (!r.ok) throw new Error(r.error);
+      if (r.print && r.print.status === 'failed') throw new Error('print failed: ' + r.print.error);
+    } catch (e) { console.warn('[print]', e && e.message ? e.message : e); notice.show(CFG.UI_TEXT.PRINT_FAILED); }   // 서버가 꺼져 있는 등 (disabled 는 조용히 넘어간다)
+  }
   $('#pv-save').onclick = async () => {
     if (!lastPrint || savingPrint) return;
     savingPrint = true; $('#pv-save').disabled = true; $('#pv-status').textContent = '';
     try {   // 저장 과정은 tree / composition 데이터를 읽기만 한다 → 실패해도 TREE state 는 그대로
-      const pd = lastPrint.printData;
-      if (document.fonts && document.fonts.ready) await document.fonts.ready;
-      const imgEl = pd.plant && pd.plant.image ? await loadImage(pd.plant.image).catch(() => null) : null;
-      const mctx = document.createElement('canvas').getContext('2d');
-      const layout = PrintRender.layoutPrint(pd, { print: CFG.PRINT, widthPx: CFG.ARCHIVE_IMAGE_WIDTH_PX, fontFamily: NODE_FONT_FAMILY,
-        measure: (t, f) => { mctx.font = f; return mctx.measureText(t).width; }, image: imgEl && { width: imgEl.naturalWidth, height: imgEl.naturalHeight } });
-      const canvas = PrintRender.renderToCanvas(document.createElement('canvas'), layout, imgEl);
-      const blob = await new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'));
+      const { blob, layout } = await renderPrintPng(lastPrint.printData, CFG.ARCHIVE_IMAGE_WIDTH_PX);
       const r = await Print.savePrintArchive({ fetchImpl: (u, o) => fetch(u, o), pngBase64: await blobToBase64(blob), metadata: Object.assign({}, lastPrint.record, { createdAt: new Date().toISOString() }) });
       if (!r.ok) throw new Error(r.error);
       $('#pv-status').textContent = CFG.UI_TEXT.SAVE_PRINT_OK + ': exports/prints/' + r.png + ' (+ .json) · ' + layout.width + '×' + layout.height + 'px';
@@ -421,10 +443,15 @@
     const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
     if (!text) { $('#ed-text').focus(); return; }
     dlg.close();
+    let comp = null;   // composition 은 새 문장이 tree 에 들어가기 전의 tree 로 계산한다 (read-only). 실패하면 출력만 건너뛴다
+    try { comp = composeFor(editing, text, name); } catch (e) { console.warn('[print] composition failed', e); }
     cancelAnim(); const from = snapshotPositions();
     const r = tree.addChild(editing, { text, name });   // 선택한 문장의 child 로만 추가
     if (r.unresolved) { notice.show(CFG.UI_TEXT.NO_SPACE); lastReport = Object.assign({}, r, { unresolvedCount: 1 }); renderPanel(+svg.getAttribute('width'), +svg.getAttribute('height')); return; }
-    lastAdded.push(r.node.id); commit(r, [r.node.id], from);
+    lastAdded.push(r.node.id);
+    const st = await commit(r, [r.node.id], from);
+    // 순서: TREE PUT 성공('saved') → composition → archive 저장 → 프린터. 409 / offline / local(서버 미사용) / composition 실패면 출력하지 않는다
+    if (st === 'saved') { if (comp) archiveAndPrint(comp); else notice.show(CFG.UI_TEXT.PRINT_FAILED); }
   }
   // participant 는 새 문장 추가(child) 만 한다. 기존 문장 수정 / 삭제는 admin.html 에서만 가능하다 (이 화면에는 해당 코드 경로가 없다).
 

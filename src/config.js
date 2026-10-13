@@ -145,6 +145,7 @@
       ATTRIBUTION_LINE_HEIGHT: 1.6,
       ATTRIBUTION_COLOR: '#444444',
     },
+    PRINTER_IMAGE_WIDTH_PX: null,   // null = 프린터에도 archive PNG 를 그대로 보낸다. 숫자(px)를 주면 그 폭으로 따로 렌더링한 raster 를 프린터로 보낸다 (archive 는 그대로)
     ARCHIVE_IMAGE_WIDTH_PX: 945,   // archive PNG 폭 (80mm ≈ 300dpi). 실제 프린터 DPI / printable width 가 아니다.
 
     // ── 출력 composition ──
@@ -206,6 +207,7 @@
       SEED_HINT: '씨앗을 클릭해 보세요.',          // 보통(400)
       SAVE_PRINT_FAILED: ['출력 파일을 저장하지 못했습니다.'],
       SAVE_PRINT_OK: '출력 기록을 저장했습니다',
+      PRINT_FAILED: ['출력하지 못했습니다.', '문장은 저장되었습니다.'],   // 자동 출력 실패 (TREE / 출력 기록은 그대로)
       SERVER_DOWN: '태양빛을 모으는 중... 새 문장 작성이 잠시 중단됩니다.',   // 서버 연결이 끊긴 동안 화면 상단에 표시
     }),
 

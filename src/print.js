@@ -53,15 +53,16 @@
   }
 
   /**
-   * @param o { fetchImpl, pngBase64, metadata, url? }
-   * @returns Promise<{ ok:true, base, png, json } | { ok:false, error }>  (throw 하지 않는다)
+   * @param o { fetchImpl, pngBase64, metadata, url?, print?: true, printPngBase64? }
+   *   print:true 이면 서버가 archive 저장 성공 뒤 같은 PNG 를 프린터로 보낸다 (서버에 --printer 가 있을 때만). printPngBase64 가 있으면 archive 대신 그 raster 를 출력한다.
+   * @returns Promise<{ ok:true, base, png, json, print?: { status:'printed'|'failed'|'disabled', error? } } | { ok:false, error }>  (throw 하지 않는다)
    */
   async function savePrintArchive(o) {
     try {
-      const res = await o.fetchImpl(o.url || '/api/save-print', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ png: o.pngBase64, metadata: o.metadata }) });
+      const res = await o.fetchImpl(o.url || '/api/save-print', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ png: o.pngBase64, metadata: o.metadata }, o.print ? { print: true } : {}, o.print && o.printPngBase64 ? { printPng: o.printPngBase64 } : {})) });
       const body = await res.json();
       if (!res.ok || !body || body.ok !== true) return { ok: false, error: (body && body.error) || 'HTTP ' + res.status };
-      return { ok: true, base: body.base, png: body.png, json: body.json };
+      return { ok: true, base: body.base, png: body.png, json: body.json, print: body.print };
     } catch (e) {
       return { ok: false, error: String((e && e.message) || e) };
     }

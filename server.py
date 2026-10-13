@@ -9,6 +9,10 @@ plant-tree-design 로컬 서버 (표준 라이브러리만 사용).
      요청 JSON : { "png": "<base64 PNG>", "metadata": { ..., "seedId": "seed-ragweed", ... } }
      응답 JSON : { "ok": true, "base": "2026-10-08_143012_ragweed", "png": "...png", "json": "...json" }
  - 파일명: YYYY-MM-DD_HHmmss_<seed 영문 slug>.png / .json. 같은 이름이 있으면 _2, _3 … 을 붙인다 (덮어쓰지 않는다).
+ - 자동 출력(선택): `--printer <CUPS printer name>` 을 주면, POST /api/save-print 에 "print": true 가 있을 때 archive(PNG+JSON) 저장에 성공한 뒤
+     같은 PNG 를 `lp -d <printer> <png>` (subprocess, shell 없음) 로 1장 출력한다. 응답에 "print": { "status": "printed" | "failed" | "disabled", ... } 를 덧붙인다.
+     요청에 "printPng"(base64 PNG)가 있으면 archive 대신 그 raster 를 출력한다 (archive 와 프린터용 raster 분리용). --printer 가 없으면 출력 기능은 꺼져 있다 (archive 만 저장).
+     프린터 이름은 runtime 설정이다 (코드 / DB 에 저장하지 않는다). 컴퓨터를 바꾸면 `lpstat -a` 로 이름을 확인해 --printer 값만 바꾼다.
  - GET /api/prints : (관리자용, read-only) exports/prints/ 의 JSON metadata 목록 { "ok": true, "prints": [ {...metadata, "files": {...}}, ... ] } (최신순)
  - GET /api/prints/<name>.png|.json : exports/prints/ 안의 파일 한 개 (파일명 화이트리스트 + 경로 이탈 방지)
  - GET /api/tree : 서버 TREE 상태 { "ok": true, "version": N, "updatedAt": "...", "tree": {...} }  (아직 없으면 version 0, tree null)
@@ -30,7 +34,9 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import unquote
 from http import HTTPStatus
@@ -278,6 +284,55 @@ def normalize_allowed_hosts(extra):
     return hosts
 
 
+# ── 프린터 출력 (macOS/CUPS lp) ───────────────────────────────────────────
+PRINTER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$")   # CUPS destination 이름. 공백 / '/' / 선행 '-' 불가
+LP_TIMEOUT_S = 30
+
+
+def log(msg):
+    sys.stderr.write("[server] %s\n" % msg)
+    sys.stderr.flush()
+
+
+def print_file(printer, path, run=subprocess.run):
+    """`lp -d <printer> <path>` 를 실행한다 (인자 배열, shell=False). 절대 throw 하지 않는다. 재사용 가능 (예: admin 재출력).
+    → { "ok": bool, "returncode": int|None, "stderr": str }  — 실패 시 return code / stderr 는 server log 에도 남긴다."""
+    if not printer or not PRINTER_NAME_RE.match(printer):
+        return {"ok": False, "returncode": None, "stderr": "invalid printer name"}
+    cmd = ["lp", "-d", printer, path]
+    try:
+        res = run(cmd, shell=False, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=LP_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as e:
+        log("print failed: %s: %s" % (type(e).__name__, e))
+        return {"ok": False, "returncode": None, "stderr": str(e)}
+    out = {"ok": res.returncode == 0, "returncode": res.returncode, "stderr": (res.stderr or "").strip()}
+    if out["ok"]:
+        log("print ok: printer=%s file=%s %s" % (printer, os.path.basename(path), (res.stdout or "").strip()))
+    else:
+        log("print failed: printer=%s rc=%s stderr=%s" % (printer, res.returncode, out["stderr"]))
+    return out
+
+
+def update_record(json_path, fields):
+    """저장된 archive JSON 에 필드를 덧붙인다 (tmp → replace). 실패해도 기존 JSON 은 그대로. → bool"""
+    tmp = json_path + ".tmp"
+    try:
+        with open(json_path, encoding="utf-8") as f:
+            rec = json.load(f)
+        rec.update(fields)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(rec, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp, json_path)
+        return True
+    except (OSError, ValueError):
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+
+
 PRINT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.(png|json)$")
 
 
@@ -318,7 +373,8 @@ def safe_print_path(exports_dir, name):
     return path
 
 
-def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, allowed_hosts=None):
+def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, allowed_hosts=None, printer=None, print_fn=None):
+    print_fn = print_fn or print_file
     allowed = set(allowed_hosts) if allowed_hosts is not None else set(LOCAL_HOSTS)
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
@@ -450,7 +506,42 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                 base, png_name, json_name = save_pair(exports_dir, png_bytes, metadata)
             except OSError as e:
                 return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "save failed: %s" % e})
-            return self._json(HTTPStatus.OK, {"ok": True, "base": base, "png": png_name, "json": json_name})
+            resp = {"ok": True, "base": base, "png": png_name, "json": json_name}
+            if payload.get("print") is True:       # archive 저장이 성공한 뒤에만, 요청이 있을 때만 출력한다
+                resp["print"] = self._print_archive(payload, exports_dir, png_name, json_name)
+            return self._json(HTTPStatus.OK, resp)
+
+        def _print_archive(self, payload, exports_dir, png_name, json_name):
+            """저장된 archive PNG (또는 요청의 printPng raster) 를 프린터로 보낸다. 실패해도 archive / TREE 는 그대로. 재시도하지 않는다."""
+            if not printer:
+                return {"status": "disabled"}
+            tmp_path = None
+            try:
+                path = os.path.join(exports_dir, png_name)
+                if payload.get("printPng"):
+                    raster = base64.b64decode(payload["printPng"], validate=True)
+                    if not raster.startswith(PNG_SIGNATURE):
+                        raise ValueError("printPng is not a PNG")
+                    fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="print-")
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(raster)
+                    path = tmp_path
+                res = print_fn(printer, path)
+            except (ValueError, KeyError, TypeError, binascii.Error, OSError) as e:
+                log("print skipped: %s" % e)
+                res = {"ok": False, "returncode": None, "stderr": str(e)}
+            finally:
+                if tmp_path:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+            status = "printed" if res["ok"] else "failed"
+            update_record(os.path.join(exports_dir, json_name), {"printStatus": status, "printerName": printer})
+            out = {"status": status}
+            if not res["ok"]:
+                out["error"] = res["stderr"] or ("lp exit %s" % res["returncode"])
+            return out
 
     return Handler
 
@@ -461,14 +552,18 @@ def main(argv=None):
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--allowed-host", action="append", default=[], metavar="HOST",
                     help="쓰기 요청(PUT/POST)에 추가로 허용할 Host (예: 서버 컴퓨터의 LAN IP 172.30.1.97). 여러 번 지정 가능. 기본은 localhost / 127.0.0.1 만")
+    ap.add_argument("--printer", default=None, metavar="NAME",
+                    help="자동 출력에 쓸 CUPS printer 이름 (`lpstat -a` 로 확인). 지정하지 않으면 자동 출력은 꺼져 있다")
     ap.add_argument("--db", default=DEFAULT_DB, help="SQLite 파일 (기본: data/plant-tree.db)")
     ap.add_argument("--backups-dir", default=DEFAULT_BACKUPS, help="TREE 백업 폴더 (기본: backups/tree)")
     ap.add_argument("--exports-dir", default=os.path.join(ROOT, "exports", "prints"))
     args = ap.parse_args(argv)
+    if args.printer is not None and not PRINTER_NAME_RE.match(args.printer):
+        ap.error("--printer: invalid printer name %r" % args.printer)
     db_path = os.path.abspath(args.db)
     init_db(db_path)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(os.path.abspath(args.exports_dir), db_path, os.path.abspath(args.backups_dir), normalize_allowed_hosts(args.allowed_host)))
-    print("serving %s on http://localhost:%d/  (prints → %s, db → %s)" % (ROOT, args.port, os.path.abspath(args.exports_dir), db_path), flush=True)
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(os.path.abspath(args.exports_dir), db_path, os.path.abspath(args.backups_dir), normalize_allowed_hosts(args.allowed_host), args.printer))
+    print("serving %s on http://localhost:%d/  (prints → %s, db → %s, auto-print → %s)" % (ROOT, args.port, os.path.abspath(args.exports_dir), db_path, args.printer or "off"), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
