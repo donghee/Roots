@@ -13,7 +13,16 @@
   const KEY = { participant: 'plant-tree-token:participant', admin: 'plant-tree-token:admin' };
   const store = (s) => s || (typeof localStorage !== 'undefined' ? localStorage : null);
 
-  function getToken(role, storage) { try { const t = store(storage) && store(storage).getItem(KEY[role]); return t ? String(t) : null; } catch (e) { return null; } }
+  // 'write' = participant 화면의 작성용 역할. fetchRole('write') 가 서버에서 확인한 token 역할을 기억한다 ({ role, token }) — 쓰기 요청은 그 token 을 쓴다.
+  // 확인 전에는 participant token, 없으면 admin token. (오래된 participant token 이 localStorage 에 남아 있어도 서버가 거절했다면 admin token 을 쓴다)
+  let verified = null;
+  function getToken(role, storage) {
+    if (role === 'write') {
+      if (verified) { const t = getToken(verified.role, storage); if (t && t === verified.token) return t; }
+      return getToken('participant', storage) || getToken('admin', storage);
+    }
+    try { const t = store(storage) && store(storage).getItem(KEY[role]); return t ? String(t) : null; } catch (e) { return null; }
+  }
   function setToken(role, token, storage) { try { store(storage).setItem(KEY[role], String(token).trim()); return true; } catch (e) { return false; } }
   function clearToken(role, storage) { try { store(storage).removeItem(KEY[role]); } catch (e) { /* ignore */ } }
   /** 쓰기 요청 header (token 이 없으면 {}) */
@@ -28,6 +37,20 @@
    *   unreachable  : 연결 실패 / timeout / 5xx — 이것만 서버 장애로 본다
    */
   async function fetchRole(role, opts) {
+    if (role !== 'write') return fetchRoleOnce(role, opts);
+    // participant 화면: participant token → (401 이면) admin token → 둘 다 안 되면 viewer. 네트워크 오류(unreachable)는 바로 돌려준다.
+    verified = null;
+    let last = null;
+    for (const r of ['participant', 'admin']) {
+      const tok = getToken(r, (opts || {}).storage); if (!tok) continue;
+      const info = await fetchRoleOnce(r, opts); last = info;
+      if (info.state === 'unreachable') return info;
+      if (info.state === 'ok') { verified = { role: r, token: tok }; return info; }
+      // 'unauthorized' → 다음 token
+    }
+    return last || fetchRoleOnce('none', opts);   // token 이 아예 없으면 token 없이 확인 (viewer / open)
+  }
+  async function fetchRoleOnce(role, opts) {
     const o = opts || {}, fetchFn = o.fetchFn || (typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null);
     try {
       const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, timer = ctl ? setTimeout(() => ctl.abort(), o.timeoutMs || 2500) : null;

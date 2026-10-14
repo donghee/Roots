@@ -149,9 +149,34 @@ test('client: 401 → unauthorized / 403 → forbidden (offline · stale 아님)
 });
 function store2() { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, v) }; }
 
+test("client: participant 화면의 'write' 역할 = participant token, 없으면 admin token, 둘 다 없으면 viewer (admin.html 은 계속 'admin' token 만)", () => {
+  const st = store2(); assert.strictEqual(Auth.getToken('write', st), null); assert.deepStrictEqual(Auth.headers('write', st), {});   // viewer: Authorization 없음
+  Auth.setToken('admin', 'adm-123456', st);
+  assert.deepStrictEqual(Auth.headers('write', st), { Authorization: 'Bearer adm-123456' }); assert.deepStrictEqual(Auth.headers('participant', st), {}); assert.deepStrictEqual(Auth.headers('admin', st), { Authorization: 'Bearer adm-123456' });
+  Auth.setToken('participant', 'par-123456', st); assert.deepStrictEqual(Auth.headers('write', st), { Authorization: 'Bearer par-123456' });   // 둘 다 있으면 participant 와 동일
+  assert.strictEqual(Auth.canWrite({ state: 'ok', role: 'admin', authRequired: true }, 'participant'), true); assert.strictEqual(Auth.canWrite({ state: 'ok', role: 'viewer', authRequired: true }, 'participant'), false);
+});
+
+test("client: 'write' role 확인 순서 — participant 유효 → participant / 거절(401) + admin 유효 → admin / 둘 다 invalid → viewer / 네트워크 오류는 unreachable. write token 은 확인된 역할 기준", async () => {
+  const mkFetch = (valid) => async (u, init) => { const a = (init.headers || {}).Authorization || ''; const t = a.replace('Bearer ', '');
+    if (!t) return { status: 200, ok: true, json: async () => ({ role: 'viewer', authRequired: true }) };
+    if (t === valid.p) return { status: 200, ok: true, json: async () => ({ role: 'participant', authRequired: true }) };
+    if (t === valid.a) return { status: 200, ok: true, json: async () => ({ role: 'admin', authRequired: true }) };
+    return { status: 401, ok: false, json: async () => ({}) }; };
+  const run = async (tokens, valid) => { const st = store2(); if (tokens.p) Auth.setToken('participant', tokens.p, st); if (tokens.a) Auth.setToken('admin', tokens.a, st);
+    const info = await Auth.fetchRole('write', { storage: st, fetchFn: mkFetch(valid) }); return { info, tok: Auth.getToken('write', st), canWrite: Auth.canWrite(info, 'participant') }; };
+  let r = await run({ p: 'par-123456' }, { p: 'par-123456' }); assert.strictEqual(r.info.role, 'participant'); assert.strictEqual(r.tok, 'par-123456');
+  r = await run({ a: 'adm-123456' }, { a: 'adm-123456' }); assert.strictEqual(r.info.role, 'admin'); assert.strictEqual(r.tok, 'adm-123456');
+  r = await run({ p: 'par-123456', a: 'adm-123456' }, { p: 'par-123456', a: 'adm-123456' }); assert.strictEqual(r.info.role, 'participant'); assert.strictEqual(r.tok, 'par-123456');
+  r = await run({ p: 'old-par-1234', a: 'adm-123456' }, { p: 'new', a: 'adm-123456' }); assert.strictEqual(r.info.role, 'admin'); assert.strictEqual(r.tok, 'adm-123456'); assert.ok(r.canWrite);   // 오래된 participant token 이 남아 있어도 admin
+  r = await run({ p: 'old-par-1234', a: 'bad-adm-1234' }, { p: 'x', a: 'y' }); assert.strictEqual(r.info.state, 'unauthorized'); assert.strictEqual(r.canWrite, false);
+  r = await run({}, { p: 'x' }); assert.strictEqual(r.info.role, 'viewer'); assert.strictEqual(r.canWrite, false); assert.deepStrictEqual(Auth.headers('write', store2()), {});
+  const st = store2(); Auth.setToken('participant', 'par-123456', st); const net = await Auth.fetchRole('write', { storage: st, fetchFn: async () => { throw new Error('x'); } }); assert.strictEqual(net.state, 'unreachable');
+});
+
 test('client 정적 검사: participant 는 participant token / Lab(admin iframe) 은 admin token, 권한 없음은 offline 이 아님, source 에 token 하드코딩 없음', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'src/app.js'), 'utf8');
-  assert.ok(/authRole = labMode \? 'admin' : 'participant'/.test(app) && /getToken: \(\) => Auth\.getToken\(authRole\)/.test(app));
+  assert.ok(/authRole = labMode \? 'admin' : 'write'/.test(app) && /getToken: \(\) => Auth\.getToken\(authRole\)/.test(app));
   assert.ok(/st === 'unauthorized' \|\| st === 'forbidden'/.test(app) && !/st === 'unauthorized'[^;]*setOffline/.test(app));
   assert.ok(/NO_WRITE_PERMISSION/.test(fs.readFileSync(path.join(__dirname, '..', 'src/config.js'), 'utf8')));
   for (const f of ['src/app.js', 'src/admin.js', 'src/auth-client.js', 'setup.html', 'server.py']) assert.ok(!/Bearer [A-Za-z0-9_-]{12,}/.test(fs.readFileSync(path.join(__dirname, '..', f), 'utf8')), f);
