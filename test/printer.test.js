@@ -67,7 +67,7 @@ test('printPng(별도 raster) 가 있으면 archive 대신 그 파일을 출력'
 
 test('shell injection 방지: printer 이름 검증 + subprocess 는 인자 배열 / shell=False', () => {
   const src = read('server.py');
-  assert.ok(/cmd = \["lp", "-d", printer, path\]/.test(src) && /shell=False/.test(src) && !/shell=True|os\.system|os\.popen/.test(src));
+  assert.ok(/cmd = \["lp", "-d", printer\] \+ lp_page_options\(path\) \+ \[path\]/.test(src) && /shell=False/.test(src) && !/shell=True|os\.system|os\.popen/.test(src));
   const bad = ['x; rm -rf /', '$(id)', 'a b', '-oFoo', '../x', 'a|b', ''];
   for (const b of bad) { const r = spawnSync('python3', ['-c', 'import server,sys; sys.exit(0 if server.PRINTER_NAME_RE.match(sys.argv[1]) else 1)', b], { cwd: path.join(__dirname, '..') }); assert.strictEqual(r.status, 1, JSON.stringify(b)); }
   const r = spawnSync('python3', ['server.py', '--printer', 'a;b'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }); assert.notStrictEqual(r.status, 0); assert.match(r.stderr, /invalid printer name/);
@@ -83,3 +83,20 @@ test('client 순서: TREE saved 일 때만 archiveAndPrint, 출력 버튼 없음
 });
 
 chain.then(() => console.log(`\n${passed} passed`));
+
+test('lp PageSize: PNG 비율로 80mm 폭 기준 높이 계산 (945x2034 → 172.2), print-scaling=fill, 인자 배열', () => {
+  const code = `
+import server, struct, tempfile, os
+def mk(w, h):
+    fd, p = tempfile.mkstemp(suffix=".png"); os.write(fd, server.PNG_SIGNATURE + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", w, h) + b"\\x08\\x02\\x00\\x00\\x00"); os.close(fd); return p
+assert server.page_height_mm(945, 2034) == 172.2
+assert server.page_height_mm(945, 1200) == 101.6 and server.page_height_mm(945, 2800) == 237.0
+calls = []
+class R: returncode = 0; stdout = ""; stderr = ""
+p = mk(945, 2034); server.print_file("nemonic_MIP_001", p, run=lambda cmd, **k: calls.append(cmd) or R())
+assert calls[0] == ["lp", "-d", "nemonic_MIP_001", "-o", "PageSize=Custom.80x172.2mm", "-o", "print-scaling=fill", p], calls
+p2 = mk(945, 1200); calls.clear(); server.print_file("x", p2, run=lambda cmd, **k: calls.append(cmd) or R())
+assert "PageSize=Custom.80x101.6mm" in calls[0]
+`;
+  const r = spawnSync('python3', ['-c', code], { cwd: path.join(__dirname, '..') }); assert.strictEqual(r.status, 0, r.stderr.toString());
+});

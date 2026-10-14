@@ -440,12 +440,43 @@ def log(msg):
     sys.stderr.flush()
 
 
+PRINT_PAPER_WIDTH_MM = 80   # MIP-001 용지 폭. 높이는 출력마다 PNG 비율로 계산한다 (PPD 기본 PageSize 80x80mm 로 가면 축소 / 눕는다)
+
+
+def png_size(path):
+    """PNG 헤더(IHDR)에서 (width, height) px. PNG 가 아니면 None."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+    except OSError:
+        return None
+    if len(head) < 24 or not head.startswith(PNG_SIGNATURE) or head[12:16] != b"IHDR":
+        return None
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def page_height_mm(width_px, height_px, paper_width_mm=PRINT_PAPER_WIDTH_MM):
+    """최종 출력 PNG 비율로 80mm 폭 기준 page 높이 (mm, 소수 1자리). 945x2034 → 172.2"""
+    return round(height_px / width_px * paper_width_mm, 1)
+
+
+def lp_page_options(path):
+    """lp 에 줄 PageSize / scaling 옵션. PNG 크기를 읽을 수 없으면 [] (기본 설정 그대로)."""
+    size = png_size(path)
+    if not size or size[0] <= 0 or size[1] <= 0:
+        return []
+    page = "Custom.%gx%gmm" % (PRINT_PAPER_WIDTH_MM, page_height_mm(*size))
+    log("print page: %s" % page)
+    log("print scaling: fill")
+    return ["-o", "PageSize=" + page, "-o", "print-scaling=fill"]
+
+
 def print_file(printer, path, run=subprocess.run):
-    """`lp -d <printer> <path>` 를 실행한다 (인자 배열, shell=False). 절대 throw 하지 않는다. 재사용 가능 (예: admin 재출력).
+    """`lp -d <printer> -o PageSize=Custom.80x<높이>mm -o print-scaling=fill <path>` 를 실행한다 (인자 배열, shell=False). 절대 throw 하지 않는다. 재사용 가능 (예: admin 재출력).
     → { "ok": bool, "returncode": int|None, "stderr": str }  — 실패 시 return code / stderr 는 server log 에도 남긴다."""
     if not printer or not PRINTER_NAME_RE.match(printer):
         return {"ok": False, "returncode": None, "stderr": "invalid printer name"}
-    cmd = ["lp", "-d", printer, path]
+    cmd = ["lp", "-d", printer] + lp_page_options(path) + [path]
     try:
         res = run(cmd, shell=False, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=LP_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError) as e:
@@ -731,6 +762,10 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                     with os.fdopen(fd, "wb") as f:
                         f.write(raster)
                     path = tmp_path
+                with open(path, "rb") as f:
+                    head = f.read(24)
+                if len(head) >= 24 and head[12:16] == b"IHDR":   # 출력 직전 진단: 실제로 lp 에 넘기는 PNG 의 pixel 크기
+                    log("print image: %s %dx%d px (width x height)" % (os.path.basename(path), int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")))
                 res = print_fn(printer, path)
             except (ValueError, KeyError, TypeError, binascii.Error, OSError) as e:
                 log("print skipped: %s" % e)
