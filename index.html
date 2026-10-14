@@ -122,6 +122,7 @@
   dialog textarea, dialog input[type=text] { width: 100%; font: inherit; padding: 7px 8px; border-radius: 6px;
            border: 1px solid var(--panel-line); background: var(--box); color: var(--ink); margin: 3px 0 10px; }
   dialog textarea { min-height: 74px; resize: vertical; }
+  dialog .count { text-align: right; font-size: 12px; color: var(--muted); margin: -7px 0 8px; } dialog .count.full { color: var(--target); font-weight: 600; }
   dialog label.f { font-size: 12px; color: var(--muted); }
   .rel-box { padding: 6px 8px; border: 1px dashed var(--panel-line); border-radius: 6px; margin-bottom: 6px; word-break: break-all; }
   #rel-new { width: 100%; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--panel-line); background: var(--box); color: var(--ink); margin-bottom: 6px; resize: vertical; }
@@ -187,6 +188,7 @@
     <div class="ctx" id="ed-ctx"></div>
     <label class="f" for="ed-text">문장</label>
     <textarea id="ed-text" placeholder="문장을 입력하세요"></textarea>
+    <div id="ed-count" class="count" aria-live="polite"></div>
     <label class="f" for="ed-name">이름</label>
     <input type="text" id="ed-name" placeholder="이름 (선택)">
     <div class="actions">

@@ -185,6 +185,8 @@ def put_tree_state(db_path, base_version, tree, validator=None):
 TOKEN_ENV = {"participant": "PLANT_TREE_PARTICIPANT_TOKEN", "admin": "PLANT_TREE_ADMIN_TOKEN"}
 MIN_TOKEN_LEN = 8
 MAX_SENTENCE_LEN, MAX_NAME_LEN = 2000, 200
+MAX_PARTICIPANT_SENTENCE_LEN = 120   # participant 가 새로 쓰는 문장만 (admin 은 MAX_SENTENCE_LEN). 글자 수 = Unicode code point
+REASON_TEXT_TOO_LONG = "sentence text too long"
 
 
 class Auth:
@@ -302,6 +304,8 @@ def validate_participant_change(old, new):
         return "new sentence must not be deleted"
     if not (isinstance(n.get("text"), str) and n["text"].strip()) or len(n["text"]) > MAX_SENTENCE_LEN:
         return "invalid sentence text"
+    if len(n["text"]) > MAX_PARTICIPANT_SENTENCE_LEN:
+        return REASON_TEXT_TOO_LONG
     if not isinstance(n.get("name", ""), str) or len(n.get("name") or "") > MAX_NAME_LEN:
         return "invalid name"
     if old:
@@ -682,6 +686,9 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                 return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
             if status == "conflict":
                 return self._json(HTTPStatus.CONFLICT, {"ok": False, "reason": "version-conflict", "currentVersion": version})
+            if status == "forbidden" and version == REASON_TEXT_TOO_LONG:   # 권한 문제도 충돌도 서버 장애도 아닌 입력 검증 오류 (422)
+                log("participant write rejected: %s" % version)
+                return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"ok": False, "reason": "validation", "error": "sentence must be at most %d characters" % MAX_PARTICIPANT_SENTENCE_LEN})
             if status == "forbidden":     # participant 가 허용되지 않은 변경 (기존 문장 수정 / 삭제 / 교체 …) — 서버 데이터는 그대로
                 log("participant write rejected: %s" % version)
                 return self._json(HTTPStatus.FORBIDDEN, {"ok": False, "reason": "forbidden", "error": "participant may only add one new sentence: %s" % version})

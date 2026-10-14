@@ -59,6 +59,7 @@
     return repo.save(tree.toJSON()).then((st) => {
       if (st === 'conflict') onVersionConflict();
       else if (st === 'offline') { unsavedLocal = true; setOffline(true); }
+      else if (st === 'invalid') { reloadFromServer(true); notice.show(CFG.UI_TEXT.TEXT_TOO_LONG); }   // 서버가 길이 검증으로 거절: 저장 안 된 문장은 되돌린다 (offline 아님)
       else if (st === 'unauthorized' || st === 'forbidden') { reloadFromServer(true); notice.show(st === 'unauthorized' ? CFG.UI_TEXT.TOKEN_INVALID : CFG.UI_TEXT.NO_WRITE_PERMISSION); }   // 서버 장애가 아니다: 저장 안 된 문장은 서버 TREE 로 되돌리고 권한 안내만 한다
       return st;
     });
@@ -374,11 +375,21 @@
 
   // ── 편집 모달 ────────────────────────────────────────────────
   let editing = null;
+  // participant 새 문장 길이 제한 (Layout Lab = admin 은 제외). 글자 수는 code point 기준 (server.py 와 동일)
+  const textMax = labMode ? Infinity : CFG.PARTICIPANT_TEXT_MAX, charCount = (t) => Array.from(t).length;
+  function updateCount() {
+    const ta = $('#ed-text'), el = $('#ed-count'); if (textMax === Infinity) { el.hidden = true; return; }
+    if (charCount(ta.value) > textMax) ta.value = Array.from(ta.value).slice(0, textMax).join('');   // 붙여넣기 등으로 넘치면 잘라서 더 입력되지 않게 한다
+    const n = charCount(ta.value); el.textContent = n + ' / ' + textMax; el.classList.toggle('full', n >= textMax);
+  }
+  $('#ed-text').addEventListener('input', updateCount);
+  if (textMax !== Infinity) $('#ed-text').maxLength = textMax;
+  const tooLong = (text) => charCount(text) > textMax;   // 저장 / 미리보기에서 다시 검증
   function openEditor(id) {
     const n = tree.nodes.get(id); if (!n) return;
     editing = id; targetId = id; render();
     $('#ed-ctx').textContent = n.text;   // 선택한 기존 문장 (읽기 전용 표시)
-    $('#ed-text').value = ''; $('#ed-name').value = '';
+    $('#ed-text').value = ''; $('#ed-name').value = ''; updateCount();
     applyConnectionUI();
     dlg.showModal(); $('#ed-text').focus();
   }
@@ -413,6 +424,7 @@
   const openPrintPreview = () => {
     const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
     if (!text) { $('#ed-text').focus(); return; }
+    if (tooLong(text)) { updateCount(); notice.show(CFG.UI_TEXT.TEXT_TOO_LONG); return; }
     const comp = composeFor(editing, text, name), out = comp.out, printData = comp.printData, debugData = comp.debugData;
     lastPrint = { printData, record: comp.record };
     // 출력 영역: printData 만 사용
@@ -483,6 +495,7 @@
     try { if (!(await ensureCanWrite(true))) return; } finally { saving = false; }   // 실패하면 창/입력 유지, 저장만 막힘
     const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
     if (!text) { $('#ed-text').focus(); return; }
+    if (tooLong(text)) { updateCount(); notice.show(CFG.UI_TEXT.TEXT_TOO_LONG); return; }   // 저장 버튼에서도 다시 검증 (창 / 입력 유지)
     dlg.close();
     let comp = null;   // composition 은 새 문장이 tree 에 들어가기 전의 tree 로 계산한다 (read-only). 실패하면 출력만 건너뛴다
     try { comp = composeFor(editing, text, name); } catch (e) { console.warn('[print] composition failed', e); }

@@ -73,6 +73,27 @@ test('participant token: 새 child 1개 추가 성공 (+ solver 가 바꾼 기�
   // 서버가 비어 있을 때: SEED + 문장 1개로 시작은 허용, SEED 만 보내거나 여러 개는 거절
 }));
 
+test('participant 새 문장 120자 제한: 119 · 120자 저장 / 121자는 422 validation (서버 그대로) / admin 은 제한 없음 / 이름 제한은 별개', () => withServer(TOK, async ({ call, put, get }) => {
+  assert.strictEqual((await put(A, 0, mk(2).toJSON())).status, 200);
+  const add = async (token, text, name) => { const cur = await get(); const t = PlantTree.fromJSON(clone(cur.tree), { nodeMode: 'measured', solver: 'repair' });
+    const r = t.addChild(sentences(cur.tree)[0].id, { text, name: name || '' }); assert.ok(!r.unresolved); const x = await put(token, cur.version, t.toJSON()); return { x, before: cur.version }; };
+  for (const n of [119, 120]) { const { x, before } = await add(P, '가'.repeat(n)); assert.strictEqual(x.status, 200, n + ' ' + JSON.stringify(x.body)); assert.strictEqual((await get()).version, before + 1); }
+  const over = await add(P, '가'.repeat(121)); assert.strictEqual(over.x.status, 422); assert.strictEqual(over.x.body.reason, 'validation'); assert.notStrictEqual(over.x.body.reason, 'forbidden'); assert.strictEqual((await get()).version, over.before);
+  const emoji = await add(P, '😀'.repeat(121)); assert.strictEqual(emoji.x.status, 422);   // 글자 수 = code point
+  const ok = await add(P, '😀'.repeat(120)); assert.strictEqual(ok.x.status, 200);
+  const adm = await add(A, '나'.repeat(300)); assert.strictEqual(adm.x.status, 200, JSON.stringify(adm.x.body));   // admin 은 120자 제한 밖 
+}));
+
+test('client: 서버 422 는 offline 이 아니라 invalid / 120자 설정 · 글자 수 표시 · 저장 / 미리보기 재검증 (정적 검사)', async () => {
+  const repo = createRepository({ storage: store2(), storageKey: 'k', strictOffline: true, getToken: () => 'x', fetchFn: async (u, init) => (init && init.method === 'PUT' ? { status: 422, ok: false, json: async () => ({ ok: false, reason: 'validation' }) } : { status: 200, ok: true, json: async () => ({ ok: true, version: 1, tree: mk(1).toJSON() }) }) });
+  await repo.load(); assert.strictEqual(await repo.save(mk(2).toJSON()), 'invalid');
+  const CFG = require('../src/config.js'), app = fs.readFileSync(path.join(__dirname, '..', 'src', 'app.js'), 'utf8'), html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.strictEqual(CFG.PARTICIPANT_TEXT_MAX, 120); assert.ok(/id="ed-count"/.test(html));
+  assert.ok(/n \+ ' \/ ' \+ textMax/.test(app) && /\.maxLength = textMax/.test(app) && /labMode \? Infinity/.test(app));
+  assert.strictEqual((app.match(/tooLong\(text\)/g) || []).length, 2, '저장 / 미리보기 두 곳에서 재검증');
+  assert.ok(/st === 'invalid'/.test(app) && CFG.UI_TEXT.TEXT_TOO_LONG);
+});
+
 test('participant: 삭제된 문장 아래에는 추가할 수 없다 (admin 이 soft delete 한 뒤)', () => withServer(TOK, async ({ put, get }) => {
   const j0 = mk(2).toJSON(); await put(A, 0, j0); const victim = sentences(j0)[0], d = clone(j0); d.nodes.find((n) => n.id === victim.id).deleted = true; await put(A, 1, d);
   const t = PlantTree.fromJSON(clone(d), { nodeMode: 'measured', solver: 'repair' }), ok = t.addChild(sentences(d)[0].id, { text: '살아 있는 곳', name: '' }); assert.ok(!ok.unresolved);

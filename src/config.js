@@ -147,6 +147,7 @@
       ATTRIBUTION_COLOR: '#444444',
     },
     PRINTER_IMAGE_WIDTH_PX: null,   // null = 프린터에도 archive PNG 를 그대로 보낸다. 숫자(px)를 주면 그 폭으로 따로 렌더링한 raster 를 프린터로 보낸다 (archive 는 그대로)
+    PARTICIPANT_TEXT_MAX: 120,      // participant 가 새로 쓰는 문장의 최대 글자 수 (server.py MAX_PARTICIPANT_SENTENCE_LEN 과 같은 값). admin 은 제한 없음
     ARCHIVE_IMAGE_WIDTH_PX: 945,   // archive PNG 폭 (80mm ≈ 300dpi). 실제 프린터 DPI / printable width 가 아니다.
 
     // ── 출력 composition ──
@@ -228,6 +229,7 @@
       SAVE_PRINT_FAILED: ['출력 파일을 저장하지 못했습니다.'],
       SAVE_PRINT_OK: '출력 기록을 저장했습니다',
       NO_WRITE_PERMISSION: ['이 기기에서는 문장을 작성할 수 없습니다.'],   // 작성 token 이 없는 기기 (viewer): TREE 보기만 가능
+      TEXT_TOO_LONG: ['문장은 120자까지 쓸 수 있습니다.'],   // participant 새 문장 최대 길이 (PARTICIPANT_TEXT_MAX) 초과
       TOKEN_INVALID: ['작성 권한을 확인하지 못했습니다.', '관리자에게 문의해 주세요.'],   // token 이 틀림 (401)
       PRINT_FAILED: ['출력하지 못했습니다.', '문장은 저장되었습니다.'],   // 자동 출력 실패 (TREE / 출력 기록은 그대로)
       SERVER_DOWN: '태양빛을 모으는 중... 새 문장 작성이 잠시 중단됩니다.',   // 서버 연결이 끊긴 동안 화면 상단에 표시
