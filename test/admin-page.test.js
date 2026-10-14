@@ -24,7 +24,7 @@ test('요약: 데이터 없음 → 0 / SEED 는 문장 수에서 제외 / 숫자
   assert.strictEqual(empty.total, 0); assert.ok(empty.perSeed.every((s) => s.count === 0)); assert.strictEqual(empty.prints, 0);
   const { t } = seeded();
   const rows = A.sentenceRows(A.treeFromJSON(t.toJSON(), '')), s = A.summarize(rows, [{}, {}]);
-  assert.strictEqual(s.total, 3); assert.deepStrictEqual(s.perSeed.map((x) => x.count), [2, 0, 1, 0]); assert.strictEqual(s.deleted, 0); assert.strictEqual(s.prints, 2);
+  assert.strictEqual(s.total, 3); assert.deepStrictEqual(s.perSeed.map((x) => x.count), [2, 0, 1, 0, 0]); assert.strictEqual(s.deleted, 0); assert.strictEqual(s.prints, 2);
 });
 test('TREE 필터 / 검색(대소문자 무시, 이름 포함) / deleted 포함 여부', () => {
   const { t, b } = seeded(); t.deleteNode(b.id);

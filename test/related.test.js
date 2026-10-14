@@ -55,12 +55,12 @@ test('limit 5 (기본) / 의미 없는 문장은 제외 / tree 불변', () => {
   assert.ok(!run(t, a, '국경').some((x) => x.id === other));
   assert.strictEqual(JSON.stringify(t.toJSON()), before);
 });
-test('fixture: 100문장 (TREE별 25), 원문 그대로, text 만 node 에 저장, solver 없이 충돌 0', () => {
+test('fixture: 75문장 (문장이 있는 TREE 3개 × 25; 양미역취 / 털물참새피는 SEED 만, 문장 fixture 는 별도 작업), 원문 그대로, text 만 node 에 저장, solver 없이 충돌 0', () => {
   const { buildFixture } = require('../src/test-fixture.js'); const { TEST_SENTENCES } = require('../src/test-sentences.js');
   const fx = buildFixture({ nodeMode: 'measured' });
-  assert.strictEqual(fx.stats.total, 100); assert.deepStrictEqual(Object.values(fx.stats.perTree), [25, 25, 25, 25]);
+  assert.strictEqual(fx.stats.total, 75); assert.deepStrictEqual(Object.values(fx.stats.perTree), [25, 25, 25]);
   assert.strictEqual(fx.tree.findConflicts().length, 0); assert.strictEqual(fx.tree.findStructuralViolations().length, 0);
-  for (const sid of IDS) assert.deepStrictEqual(fx.tree.toJSON().nodes.filter((n) => n.parentId && fx.tree.rootOf(n.id) === sid).sort((a, b) => a.seq - b.seq).map((n) => n.text), TEST_SENTENCES[sid].map((d) => d.text));
+  for (const sid of IDS) assert.deepStrictEqual(fx.tree.toJSON().nodes.filter((n) => n.parentId && fx.tree.rootOf(n.id) === sid).sort((a, b) => a.seq - b.seq).map((n) => n.text), (TEST_SENTENCES[sid] || []).map((d) => d.text));
   assert.ok(fx.tree.toJSON().nodes.every((n) => !('theme' in n)));
 });
 const Rel = require('../src/related-sentences.js');
@@ -118,13 +118,14 @@ test('실제 테스트 문장: composeOutput 의 related 3 은 findRelatedSenten
 });
 test('식물 이미지: SEED 별 경로 연결 / drawer 이미지·placeholder·로딩 실패 fallback / 출력 대표 식물 = selected 의 home SEED', () => {
   const { createSeedDrawer } = require('../src/seed-drawer.js');
-  const want = { 'seed-paulownia': './assets/plants/paulownia.png', 'seed-humulus': './assets/plants/humulus.png', 'seed-ragweed': './assets/plants/ragweed.png', 'seed-sicyos': './assets/plants/sicyos.png' };
+  const want = { 'seed-paulownia': './assets/plants/paulownia.png', 'seed-humulus': './assets/plants/humulus.png', 'seed-ragweed': './assets/plants/ragweed.png' };
+  assert.strictEqual(Seeds.byId['seed-solidago'].image, null); assert.strictEqual(Seeds.byId['seed-paspalum'].image, null);   // 이미지 미정 → drawer placeholder
   for (const [id, img] of Object.entries(want)) { assert.strictEqual(Seeds.byId[id].image, img); assert.ok(fs.existsSync(path.join(__dirname, '..', img)), img + ' 파일 없음'); }
   const el = () => ({ textContent: '', hidden: true, dataset: {}, src: '', alt: '', handlers: {}, addEventListener(t, f) { this.handlers[t] = f; } });
   const els = { root: el(), title: el(), image: el(), imagePlaceholder: el(), description: el(), close: el() };
   const d = createSeedDrawer({ seeds: Object.assign({}, Seeds.byId, { 'seed-none': { id: 'seed-none', name: '없음', image: null, description: '' } }), els });
   d.open('seed-ragweed'); assert.strictEqual(els.image.src, want['seed-ragweed']); assert.strictEqual(els.image.hidden, false); assert.strictEqual(els.imagePlaceholder.hidden, true);
-  d.open('seed-sicyos'); assert.strictEqual(els.image.src, want['seed-sicyos']);
+  d.open('seed-solidago'); assert.strictEqual(els.image.hidden, true); assert.strictEqual(els.imagePlaceholder.hidden, false);   // 이미지 없는 SEED
   els.image.handlers.error(); assert.strictEqual(els.image.hidden, true); assert.strictEqual(els.imagePlaceholder.hidden, false); assert.strictEqual(els.imagePlaceholder.textContent, '이미지 준비 중');   // 로딩 실패
   d.open('seed-none'); assert.strictEqual(els.image.hidden, true); assert.strictEqual(els.imagePlaceholder.hidden, false);                                                                      // 이미지 없음
   d.open('seed-humulus'); assert.strictEqual(els.image.hidden, false); assert.strictEqual(els.imagePlaceholder.hidden, true);                                                                   // 다음 SEED 에서 복구

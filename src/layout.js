@@ -63,6 +63,9 @@
   }
 
   // ── 트리 ────────────────────────────────────────────────────
+  /** SEED 에 화면 / 측정 / layout 이 쓰는 문장: metadata 의 seedSentence (없으면 name). 문장은 src/seeds.js 한 곳에서만 정의한다. */
+  const seedText = (s) => s.seedSentence || s.name || '';
+
   class PlantTree {
     constructor(opts = {}) {
       const over = opts.config || {};
@@ -144,7 +147,22 @@
     /** 초기 배치: 같은 ground line 위에 INITIAL_SEED_GAP(중심 간 거리) 간격으로 나란히. 고정 column/lane 이 아니라 "초기 위치"일 뿐이다. */
     _createSeeds(list) {
       const n = list.length, gap = this.cfg.INITIAL_SEED_GAP;
-      list.forEach((s, i) => this.addSeed({ id: s.id, name: s.name, text: s.name, dx: Math.round((i - (n - 1) / 2) * gap) }));
+      list.forEach((s, i) => this.addSeed({ id: s.id, name: s.name, text: seedText(s), dx: Math.round((i - (n - 1) / 2) * gap) }));
+    }
+
+    /**
+     * 저장된 TREE 의 SEED 문장을 SEED metadata(seedSentence) 에 맞춘다. 저장 데이터의 root text 는 그 시점의 값이라, 문장이 바뀌어도 불러올 때마다 여기서 다시 맞춘다.
+     * root 의 text → 줄바꿈 / w / h 만 다시 계산한다 (dx / level 등 저장된 위치 값은 그대로, 파생 좌표는 recompute 가 다시 만든다).
+     */
+    applySeedTexts(list) {
+      let changed = false;
+      for (const s of list || []) {
+        const n = this.nodes.get(s.id), text = seedText(s);
+        if (!n || n.parentId !== null || n.text === text) continue;
+        n.text = text; this._layoutText(n); changed = true;
+      }
+      if (changed) this.recompute();
+      return changed;
     }
 
     /** 노드가 속한 TREE 의 root(SEED) id */

@@ -7,7 +7,8 @@ const { createSeedDrawer } = require('../src/seed-drawer.js');
 
 let passed = 0;
 function test(name, fn) { try { fn(); passed++; console.log('  ok  ' + name); } catch (e) { console.log('FAIL  ' + name + '\n      ' + (e.stack || e).split('\n').slice(0, 6).join('\n      ')); process.exitCode = 1; } }
-const IDS = Seeds.SEEDS.map((s) => s.id), NAMES = ['갯오동나무', '환삼덩굴', '돼지풀', '가시박'];
+const IDS = Seeds.SEEDS.map((s) => s.id), NAMES = ['갯오동나무', '환삼덩굴', '돼지풀', '양미역취', '털물참새피'];
+const SENTENCES = Seeds.SEEDS.map((s) => s.seedSentence || s.name);   // SEED 로 화면에 보이는 문장 (src/seeds.js)
 const mk = (mode, config) => new PlantTree({ nodeMode: mode || 'measured', seeds: Seeds.SEEDS, config });
 const xy = (t, filter) => JSON.stringify([...t.nodes.values()].filter((n) => !filter || filter(n)).sort((a, b) => a.seq - b.seq).map((n) => [n.id, n.x, n.y, n.dx, n.level]));
 const rnd = (seed) => { let s = seed; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };
@@ -48,12 +49,12 @@ function grow(t, steps, seed, only) {
 
 for (const mode of ['fixed', 'measured']) {
   console.log('--- ' + mode);
-  test('A. reset(초기 상태) 후 SEED 정확히 4개 (' + mode + ')', () => { const t = mk(mode); assert.strictEqual(t.roots.length, 4); assert.deepStrictEqual(t.roots, IDS); assert.ok(t.roots.every((id) => t.nodes.get(id).parentId === null && !t.nodes.get(id).deleted)); assert.strictEqual(t.nodes.size, 4); });
-  test('B. SEED 이름 (' + mode + ')', () => { const t = mk(mode); assert.deepStrictEqual(t.roots.map((id) => t.nodes.get(id).name), NAMES); assert.deepStrictEqual(t.roots.map((id) => t.nodes.get(id).text), NAMES); assert.deepStrictEqual(Seeds.SEEDS.map((s) => s.name), NAMES); });
+  test('A. reset(초기 상태) 후 SEED 정확히 5개 (' + mode + ')', () => { const t = mk(mode); assert.strictEqual(t.roots.length, 5); assert.deepStrictEqual(t.roots, IDS); assert.ok(t.roots.every((id) => t.nodes.get(id).parentId === null && !t.nodes.get(id).deleted)); assert.strictEqual(t.nodes.size, 5); });
+  test('B. SEED 이름 (' + mode + ')', () => { const t = mk(mode); assert.deepStrictEqual(t.roots.map((id) => t.nodes.get(id).name), NAMES); assert.deepStrictEqual(t.roots.map((id) => t.nodes.get(id).text), SENTENCES); assert.ok(SENTENCES.every((x) => x && x !== ''), 'seedSentence 없음'); assert.deepStrictEqual(Seeds.SEEDS.map((s) => s.name), NAMES); });
   test('C. 각 SEED 삭제 불가, SEED 편집도 불가 (' + mode + ')', () => {
     const t = mk(mode); const before = xy(t);
     for (const id of IDS) { const r = t.deleteNode(id); assert.strictEqual(r.ok, false); assert.strictEqual(r.reason, 'seed'); const e = t.editNode(id, { text: '바꿈' }); assert.strictEqual(e.editConflict, true); assert.strictEqual(e.reason, 'seed'); }
-    assert.strictEqual(xy(t), before); assert.deepStrictEqual(t.roots.map((id) => t.nodes.get(id).text), NAMES);
+    assert.strictEqual(xy(t), before); assert.deepStrictEqual(t.roots.map((id) => t.nodes.get(id).text), SENTENCES);
   });
   test('D/E. 각 SEED 에서 child 추가 가능, child 는 올바른 TREE 에 속함 (' + mode + ')', () => {
     const t = mk(mode);
@@ -73,7 +74,7 @@ for (const mode of ['fixed', 'measured']) {
     }
   });
   test('H/I/J. 가까운 SEED 간격에서 4 TREE 가 섞여 자라도: cross-tree box overlap / branch-node 관통 0, branch-branch 교차는 허용 (' + mode + ')', () => {
-    const t = mk(mode, { INITIAL_SEED_GAP: mode === 'fixed' ? 156 : 100 }); let un = 0, ok = 0;   // SEED box 가 서로 겹치지 않을 만큼만 가깝게
+    const t = mk(mode, { INITIAL_SEED_GAP: 156 }); let un = 0, ok = 0;   // SEED box 가 서로 겹치지 않을 만큼만 가깝게
     for (let k = 0; k < 6; k++) { const r = grow(t, 25, 40 + k); un += r.unresolved; ok += r.ok; assert.deepStrictEqual(crossTreeViolations(t), [], 'cross-tree 위반'); }
     assert.strictEqual(t.findConflicts().length, 0);
     const cx = branchCrossings(t);
@@ -94,7 +95,7 @@ for (const mode of ['fixed', 'measured']) {
 test('초기 SEED 배치: 같은 ground line(y=0), INITIAL_SEED_GAP 간격, 순서 유지, 고정 lane 없음', () => {
   const CFG = require('../src/config.js'); const t = mk('measured');
   const xs = t.roots.map((id) => t.nodes.get(id).x); assert.ok(t.roots.every((id) => t.nodes.get(id).y === 0));
-  for (let i = 1; i < 4; i++) assert.strictEqual(xs[i] - xs[i - 1], CFG.INITIAL_SEED_GAP);
+  for (let i = 1; i < 5; i++) assert.strictEqual(xs[i] - xs[i - 1], CFG.INITIAL_SEED_GAP);
   assert.ok(CFG.INITIAL_SEED_GAP > 0); console.log('        initial SEED x = ' + xs.join(', ') + ' (gap ' + CFG.INITIAL_SEED_GAP + ')');
   const t3 = mk('measured', { INITIAL_SEED_GAP: 200 }); assert.strictEqual(t3.nodes.get(IDS[1]).x - t3.nodes.get(IDS[0]).x, 200);
   // SEED world 위치는 immutable 이 아니다: dx 만 바꾸면 forest-level 이동이 가능하다 (이번 단계에서는 사용하지 않음)
@@ -102,10 +103,10 @@ test('초기 SEED 배치: 같은 ground line(y=0), INITIAL_SEED_GAP 간격, 순�
 });
 
 test('다른 TREE 는 repair 에서 obstacle: 못 풀면 unresolved (다른 TREE 노드를 밀지 않음, atomic)', () => {
-  const t = mk('measured', { INITIAL_SEED_GAP: 90, FOREST: { ENABLED: false } }); let seen = 0;   // ForestSolver 끔: repair 만으로는 못 푸는 경우의 atomic unresolved
+  const t = mk('measured', { INITIAL_SEED_GAP: 156, FOREST: { ENABLED: false } }); let seen = 0;   // ForestSolver 끔: repair 만으로는 못 푸는 경우의 atomic unresolved
   const r = rnd(77);
   for (let i = 0; i < 200; i++) {
-    const home = IDS[Math.floor(r() * 4)]; const live = [...t.nodes.values()].filter((n) => !n.deleted && t.rootOf(n.id) === home);
+    const home = IDS[Math.floor(r() * 5)]; const live = [...t.nodes.values()].filter((n) => !n.deleted && t.rootOf(n.id) === home);
     const snap = JSON.stringify(t.toJSON()), others = (n) => t.rootOf(n.id) !== home, ob = xy(t, others);
     const res = t.addChild(live[Math.floor(r() * live.length)].id, { text: TEXTS[Math.floor(r() * TEXTS.length)] });
     assert.strictEqual(xy(t, others), ob);
@@ -125,7 +126,7 @@ test('L/M/N. SEED click → drawer open, 다른 SEED click → 내용 교체, cl
   assert.strictEqual(d.isOpen(), false);
   assert.ok(d.open('seed-paulownia')); assert.strictEqual(d.isOpen(), true); assert.strictEqual(els.root.hidden, false); assert.strictEqual(els.title.textContent, '갯오동나무'); assert.strictEqual(els.root.dataset.open, 'true');
   assert.strictEqual(els.description.textContent, Seeds.PLACEHOLDER_DESCRIPTION); assert.strictEqual(els.image.hidden, false); assert.strictEqual(els.image.src, Seeds.byId['seed-paulownia'].image); assert.strictEqual(els.imagePlaceholder.hidden, true);   // 이미지 있음 → placeholder 숨김
-  assert.ok(d.open('seed-sicyos')); assert.strictEqual(els.title.textContent, '가시박'); assert.strictEqual(d.current(), 'seed-sicyos'); assert.strictEqual(els.root.dataset.seed, 'seed-sicyos'); assert.strictEqual(els.root.hidden, false);
+  assert.ok(d.open('seed-solidago')); assert.strictEqual(els.title.textContent, '양미역취'); assert.strictEqual(d.current(), 'seed-solidago'); assert.strictEqual(els.root.dataset.seed, 'seed-solidago'); assert.strictEqual(els.root.hidden, false);
   els.close.handlers.click(); assert.strictEqual(d.isOpen(), false); assert.strictEqual(els.root.hidden, true); assert.strictEqual(els.root.dataset.open, 'false');
   assert.strictEqual(d.open('없는-seed'), false); assert.strictEqual(d.isOpen(), false);
   for (const s of Seeds.SEEDS) { d.open(s.id); assert.strictEqual(els.title.textContent, s.name); }
@@ -137,8 +138,8 @@ test('O. drawer open/close 는 TREE world 좌표와 저장 JSON 을 바꾸지 �
   assert.strictEqual(xy(t), before); assert.strictEqual(JSON.stringify(t.toJSON()), json);
 });
 test('식물 정보 데이터: 실제 이름, image 경로 연결 / description 은 placeholder, id 안정적', () => {
-  assert.deepStrictEqual(IDS, ['seed-paulownia', 'seed-humulus', 'seed-ragweed', 'seed-sicyos']);
-  for (const s of Seeds.SEEDS) { assert.ok(/^\.\/assets\/plants\/[a-z]+\.png$/.test(s.image)); assert.strictEqual(s.description, Seeds.PLACEHOLDER_DESCRIPTION); assert.ok(Seeds.byId[s.id]); }
+  assert.deepStrictEqual(IDS, ['seed-paulownia', 'seed-humulus', 'seed-ragweed', 'seed-solidago', 'seed-paspalum']);
+  for (const s of Seeds.SEEDS) { assert.ok(s.image === null || /^\.\/assets\/plants\/[a-z]+\.png$/.test(s.image)); assert.strictEqual(s.description, Seeds.PLACEHOLDER_DESCRIPTION); assert.ok(Seeds.byId[s.id]); }
 });
 
 console.log(passed + ' passed' + (process.exitCode ? ' (some FAILED)' : ''));

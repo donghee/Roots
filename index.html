@@ -19,6 +19,7 @@
   @media (prefers-color-scheme: dark) {
     :root { --bg: #171715; --ink: #ecebe5; --muted: #98958a; --line: #ecebe5; --box: #22221f;
             --panel: #1f1f1c; --panel-line: #34332e; --canvas-bg: var(--bg); --ui-ink: var(--ink); }
+    .seed-art, .floating-seed { filter: invert(1); }   /* 씨앗 SVG 는 어두운 선(#231f20 계열)이라 다크 모드에서는 밝은 선으로 반전한다 (SVG 파일 자체는 수정하지 않는다) */
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
@@ -49,11 +50,6 @@
   #viewport { width: 100%; height: 100%; overflow: auto; display: flex; background: var(--canvas-bg); }
   #logo { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none; user-select: none;
           font: 400 22px/1.2 'GabiaCheongyeon', sans-serif; color: var(--ui-ink); letter-spacing: .02em; white-space: nowrap; }
-  /* 안내 문구: #stage 위에 고정된 overlay (world 좌표 / 스크롤과 무관). top 은 app.js 가 SEED 아이콘의 실제 화면 Y 에 맞춰 넣는다 */
-  #seed-hint { position: absolute; left: 20px; top: 0; transform: translateY(-50%); z-index: 2; pointer-events: none; user-select: none;
-               font: 400 12px/1.3 var(--font); color: #000; white-space: nowrap; background: #fff; padding: 2px 4px; border: 0; box-shadow: none; }   /* 흰 배경: SEED / branch 와 겹쳐도 읽히게 */
-  #seed-hint .hint-label { font-weight: 700; }
-  #seed-hint[hidden] { display: none; }
   /* 서버 장애 안내: 화면 상단 고정 한 줄 (로고 위 빈 영역). 흰 배경 / 검은 글씨 / border·shadow 없음 / 닫기 버튼 없음 / 클릭 통과 */
   /* wrapper = #stage 전체 폭의 투명 clip 한 줄 (top 4px 유지). 내부 text 만 CSS animation 으로 오른쪽 바깥 → 왼쪽 바깥 이동 (JS timer 없음).
      이동 거리는 text 가 아니라 wrapper 폭(100cqw; 미지원 브라우저는 100vw) 기준: 시작 = text 왼쪽 끝이 wrapper 오른쪽 끝, 끝 = -100%(text 전체가 왼쪽 바깥) */
@@ -78,11 +74,16 @@
   #seed-drawer-image-ph { display: flex; align-items: center; justify-content: center; color: var(--muted); background: #f6f6f4; font-size: 13px; }
   #seed-drawer-image[hidden], #seed-drawer-image-ph[hidden] { display: none; }
   #seed-drawer-desc { margin: 18px 0 0; font: 14px/1.7 var(--font); white-space: pre-wrap; }
-  /* SEED 이름(아이콘 아래 라벨): 위치/타이포는 여기와 config(SEED_LABEL_GAP) 에서 조정. 점 패턴 위에서도 읽히도록 흰 테두리 */
-  .node.seed text.t.seed-name { font-size: 13px; font-weight: 700; fill: var(--ink); paint-order: stroke; stroke: var(--canvas-bg); stroke-width: 3px; stroke-linejoin: round; }
   #server-indicator svg { display: block; width: 100%; height: 100%; }
-  #groundArea .dot, #groundDots .dot { fill: var(--line); }
-  #tree { flex: none; margin: auto auto 0 auto; display: block; }
+  #world { flex: none; margin: auto auto 0 auto; position: relative; }   /* TREE svg + 공중 씨앗 layer 를 같은 world 좌표로 겹친다 (스크롤은 #viewport) */
+  #tree { display: block; }
+  #floating-seeds { position: absolute; left: 0; bottom: 0; pointer-events: none; overflow: visible; }   /* 빈 영역은 drag / scroll / node 클릭을 가로채지 않는다 */
+  .floating-seed { pointer-events: auto; cursor: pointer; }
+  .floating-seed .seed-scale { transform-box: fill-box; transform-origin: center; transition: transform var(--seed-hover-ms, 180ms) ease; }   /* 공중 씨앗: 회전은 바깥 g, hover 확대는 안쪽 image (크기만 — 색 / opacity 변화 없음) */
+  .floating-seed:hover .seed-scale { transform: scale(var(--seed-hover-scale, 1.3)); }
+  .seed-icon-wrap { transform-box: fill-box; transform-origin: center; transition: transform var(--seed-hover-ms, 180ms) ease; }   /* 가로선 아래 씨앗: hover 는 크기만 (색 / opacity / glow 없음, layout 은 안 밀린다) */
+  .seed-icon-wrap:hover { transform: scale(var(--seed-hover-scale, 1.3)); }
+  .seed-icon-wrap .icon-hit { fill: transparent; stroke: none; }
   .branch { fill: none; stroke: var(--line); stroke-width: var(--branch-w, 1); stroke-linecap: round; }   /* 굵기는 config BRANCH_STROKE_WIDTH */
   .seed-icon { fill: var(--ui-ink); stroke: none; }   /* 항상 검정(라이트 모드에서 --ui-ink = #000). hover / 선택 색 변화 없음 */
   .node.seed text.t { text-decoration: none; }
@@ -101,15 +102,16 @@
   svg.sway .sway-node { animation: sway-node var(--nd) ease-in-out var(--np) infinite; }
   @media (prefers-reduced-motion: reduce) { svg.sway .sway-tree, svg.sway .sway-node { animation: none; } }
   /* viewer (작성 token 없음 / 권한 확인 전): 문장 node 는 선택할 수 없다 — 클릭 / hover / 선택 상태 없음. SEED 는 그대로 클릭 가능 (식물 정보 drawer) */
-  svg.viewer .node:not(.seed) { pointer-events: none; cursor: auto; }
+  svg.viewer .node:not(.seed), svg.viewer .node.seed .seed-sentence-g { pointer-events: none; cursor: auto; }   /* seedSentence 도 문장이라 viewer 는 클릭 없음 (씨앗 그림은 drawer 용으로 클릭 가능) */
   #viewport { user-select: none; -webkit-user-select: none; }
   /* 노드 박스는 화면에 그리지 않는다: 투명 hit area 만 있고, 상태(선택/이동/신규)는 글자 색으로만 표시 */
   .node rect.hit { fill: transparent; stroke: none; }
   .node rect.hit.dbg { stroke: #888; stroke-width: 1; stroke-dasharray: 3 2; }
   .node text { fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
-  .node.seed text.t { fill: var(--seed); }
   .node:hover text.t { fill: var(--target); }   /* hover: 문장 색만 바뀐다 (형광펜/밑줄 없음) */
   .node.target text.t { fill: var(--target); }   /* 선택: 색만 (밑줄 없음) */
+  .node.seed:hover text.t { fill: var(--ink); }   /* 씨앗 그림 hover 가 문장 색을 바꾸지 않는다 */
+  .node.seed .seed-sentence-g:hover text.t, .node.seed.target text.t { fill: var(--target); }   /* seedSentence 는 일반 문장처럼: hover / 선택 시 문장 색만 바뀐다 */
   .node.moved text.t { fill: var(--moved); }
   .node.fresh text.t { fill: var(--new); }
   #mode-link, #solver-link, #font-link { color: var(--target); font-size: 12px; }
@@ -158,8 +160,7 @@
 <body>
 
 <div id="stage">
-  <main id="viewport"><svg id="tree" xmlns="http://www.w3.org/2000/svg"></svg></main>
-  <div id="seed-hint" hidden></div>
+  <main id="viewport"><div id="world"><svg id="tree" xmlns="http://www.w3.org/2000/svg"></svg><svg id="floating-seeds" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg></div></main>
   <div id="server-status" role="status" aria-live="polite" hidden></div>   <!-- 서버 장애 시에만 표시. 문구는 config UI_TEXT.SERVER_DOWN -->
   <div id="logo"></div>   <!-- 문구는 config SITE_TITLE (출력물과 공유) -->
   <div id="server-indicator" aria-label="서버 사용량" role="img"></div>
@@ -208,6 +209,7 @@
 <script src="src/seed-icon.js"></script>
 <script src="src/seed-drawer.js"></script>
 <script src="src/viewport.js"></script>
+<script src="src/floating-seeds.js"></script>
 <script src="src/notice.js"></script>
 <script src="src/related-sentences.js"></script>
 <script src="src/print.js"></script>

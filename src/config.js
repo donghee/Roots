@@ -89,17 +89,10 @@
     // ── 시각 표현 (렌더링 전용: 노드 좌표 / 충돌 / solver 에는 영향 없음) ──
     BRANCH_STROKE_WIDTH: 0.6,   // branch / trunk 선 굵기(px). 이전 1.6 → 1 → 0.8 → 0.4 → 0.6
     GROUND_STROKE_WIDTH: 1,     // 가로 기준선 굵기(px). 이전 1
-    SEED_DISPLAY: 'icon',       // 'icon' | 'icon+text' | 'text' — TREE 화면의 SEED 표시. 'icon' 이면 이름 label 요소 자체를 렌더하지 않는다 (이름은 SEED 데이터에 그대로 있고 drawer / 출력물에서 쓴다)
-    SEED_ICON_SIZE: 36,         // 씨앗(물방울) 아이콘 높이(px)
+    SEED_ICON_SIZE: 72,         // 씨앗 아이콘 높이(px) — 실제 render size (SVG 내부 여백이 있어 그림은 더 작게 보인다). 이전 36
     SEED_ICON_GAP: 36,          // 가로 기준선과 아이콘 꼭대기 사이 간격(px)
-    SEED_LABEL_GAP: 4,          // 아이콘 아래 라벨(icon+text / text 모드) 간격(px)
-    BRANCH_ORIGIN_OFFSET: 0,    // SEED 의 공통 분기점 높이: SEED 바닥(y) 기준 오프셋(px). 낮을수록(음수) 첫 문장과의 세로 거리가 커진다
-    TRUNK_ABOVE_GROUND: 24,     // 가로선에서 공통 분기점까지 trunk 가 가로선 위로 올라가는 높이(px)
+    TRUNK_ABOVE_GROUND: 16,     // 가로선과 그 위 SEED 문장 box 바닥(y=0) 사이 간격(px). 아이콘은 가로선 아래, 문장은 가로선 위. 이전 24
 
-    GROUND_DOT_RADIUS: 0.8,     // 기준선 아래 dot pattern (순수 decoration: node/collision 과 무관)
-    GROUND_DOT_GAP_X: 8,
-    GROUND_DOT_GAP_Y: 8,
-    GROUND_DOT_OPACITY: 0.7,
     SERVER_ICON_STROKE: 0.8,    // 우상단 sun(서버 indicator) 선 굵기
     SEED_DRAWER_WIDTH: 380,     // 오른쪽 SEED 정보 drawer 폭(px). overlay 이므로 TREE canvas/scroll 에 영향 없음
     DRAG_PAN_THRESHOLD: 4,      // 이 거리(px) 이상 움직이면 클릭이 아니라 드래그 이동으로 본다
@@ -147,6 +140,18 @@
       ATTRIBUTION_COLOR: '#444444',
     },
     PRINTER_IMAGE_WIDTH_PX: null,   // null = 프린터에도 archive PNG 를 그대로 보낸다. 숫자(px)를 주면 그 폭으로 따로 렌더링한 raster 를 프린터로 보낸다 (archive 는 그대로)
+    // ── 씨앗 그림 / 공중 씨앗 (participant 화면). 값은 모두 시작점 — 화면을 보며 조정한다 ──
+    SEED_HOVER_SCALE: 1.3,             // 모든 씨앗(가로선 아래 + 공중) hover 시 크기 (색 / opacity 변화 없음). drawer 는 click 으로만 열린다
+    SEED_HOVER_TRANSITION_MS: 180,
+    ENABLE_FLOATING_SEEDS: true,       // 공중 씨앗 (씨앗 라인드로잉 SVG 가 있는 SEED 만 나온다. Layout Lab 에는 표시하지 않는다)
+    FLOATING_SEED_CHUNK_WIDTH: 750,    // world x 를 이 폭의 chunk 로 나눈다 (종류마다 chunk 당 후보 1개 → 화면 폭 ≈ 2 chunk). 보이는 chunk + buffer 만 계산한다
+    FLOATING_SEED_BUFFER_PX: 600,      // 화면 밖 이만큼까지 chunk 를 미리 만든다
+    FLOATING_SEED_PER_KIND: 2,         // 현재 보이는 범위에서 식물마다 보여 줄 씨앗 수 (chunk 마다가 아니다). 5종 × 2 = 10개
+    FLOATING_SEED_MIN_SIZE: 36, FLOATING_SEED_MAX_SIZE: 72,                // 씨앗 높이(px)
+    FLOATING_SEED_MIN_ROTATION: -35, FLOATING_SEED_MAX_ROTATION: 35,        // 도
+    FLOATING_SEED_MIN_Y: 140, FLOATING_SEED_MAX_Y: 560,                    // 가로선 위(data y) 배치 범위 — canvas 높이와 무관해야 위치가 안 변한다
+    FLOATING_SEED_CLEARANCE: 24,       // 문장 box / 가지와 유지할 최소 간격(px)
+    FLOATING_SEED_MAX_PLACEMENT_ATTEMPTS: 30,   // 겹치면 다른 후보를 이 횟수까지 시도, 계속 실패하면 그 씨앗은 생략
     PARTICIPANT_TEXT_MAX: 120,      // participant 가 새로 쓰는 문장의 최대 글자 수 (server.py MAX_PARTICIPANT_SENTENCE_LEN 과 같은 값). admin 은 제한 없음
     ARCHIVE_IMAGE_WIDTH_PX: 945,   // archive PNG 폭 (80mm ≈ 300dpi). 실제 프린터 DPI / printable width 가 아니다.
 
@@ -224,8 +229,6 @@
     UI_TEXT: Object.freeze({
       NO_SPACE: ['공간이 없습니다.', '다른 문장을 선택해 주세요.'],
       OK: '확인',
-      SEED_HINT_LABEL: 'hint.',                 // 굵게(700)
-      SEED_HINT: '씨앗을 클릭해 보세요.',          // 보통(400)
       SAVE_PRINT_FAILED: ['출력 파일을 저장하지 못했습니다.'],
       SAVE_PRINT_OK: '출력 기록을 저장했습니다',
       NO_WRITE_PERMISSION: ['이 기기에서는 문장을 작성할 수 없습니다.'],   // 작성 token 이 없는 기기 (viewer): TREE 보기만 가능
@@ -241,10 +244,10 @@
     //   duration / phase 는 id 해시 기반 deterministic 변화. 값은 모두 시작점이므로 화면을 보며 조정한다.
     SWAY: Object.freeze({
       ENABLED: true, IDLE_START_MS: 10000, RETURN_MS: 800,
-      // 진폭 비교용: 이전 값(A) TREE_MAX_PX 2.6 / TREE_MAX_DEG 0.25 / NODE_PX [0.2, 0.8]  →  현재 값(B, 약 +25%) 아래.  rotate(NODE_DEG)와 duration / phase 는 그대로.
-      //   TREE_MAX_DEG 는 TREE skew 각도의 상한이다 (낮은 TREE 는 PX 가 아니라 이 상한에 걸리므로 PX 와 같은 비율로 올렸다).
-      TREE_MAX_PX: 3.3, TREE_MAX_DEG: 0.31, TREE_DURATION_S: Object.freeze([5.6, 7.4]), TREE_PHASE_S: 2.4,
-      NODE_PX: Object.freeze([0.25, 1.0]), NODE_DEG: Object.freeze([0.1, 0.35]), NODE_DURATION_S: Object.freeze([4.8, 6.8]), NODE_PHASE_S: 3,
+      // 진폭 (확정): TREE_MAX_PX 6.0 / TREE_MAX_DEG 0.56 / NODE_PX [0.5, 1.9].  rotate(NODE_DEG)와 duration / phase 는 별도.
+      //   TREE_MAX_DEG 는 TREE skew 각도의 상한이다 (낮은 TREE 는 PX 가 아니라 이 상한에 걸리므로 PX 와 같은 비율로 맞춘다).
+      TREE_MAX_PX: 6.0, TREE_MAX_DEG: 0.56, TREE_DURATION_S: Object.freeze([5.6, 7.4]), TREE_PHASE_S: 2.4,
+      NODE_PX: Object.freeze([0.5, 1.9]), NODE_DEG: Object.freeze([0.1, 0.35]), NODE_DURATION_S: Object.freeze([4.8, 6.8]), NODE_PHASE_S: 3,
     }),
 
     // ── 서버 연결 감시 (participant) ──

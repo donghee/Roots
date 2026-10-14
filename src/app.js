@@ -38,7 +38,7 @@
     }
     return w;
   };
-  const newTree = () => new PlantTree({ measure, nodeMode: NODE_MODE, solver: SOLVER, seeds: Seeds.SEEDS });   // SEED 4개 (id/name 은 src/seeds.js)
+  const newTree = () => new PlantTree({ measure, nodeMode: NODE_MODE, solver: SOLVER, seeds: Seeds.SEEDS });   // SEED 5개 (id/name 은 src/seeds.js)
 
   // ── 상태 ──────────────────────────────────────────────────────
   let tree = newTree();   // 서버/localStorage 에서 불러오기 전까지의 임시 값 (boot() 가 교체한다)
@@ -49,11 +49,11 @@
 
   // ── 저장 layer: 서버(SQLite) 우선, localStorage fallback (src/tree-repository.js). 비기본 변형(?nodeSize/solver/font)은 localStorage 만 쓴다 ──
   const labMode = (() => { try { return new URLSearchParams(location.search).has('lab') && window.parent !== window && /\/admin\.html$/.test(window.parent.location.pathname); } catch (e) { return false; } })();
-  const Auth = window.PlantTreeAuth, authRole = labMode ? 'admin' : 'participant';   // Layout Lab(admin 의 iframe)은 admin token, 일반 participant 화면은 participant token
+  const Auth = window.PlantTreeAuth, authRole = labMode ? 'admin' : 'write';   // Layout Lab(admin 의 iframe)은 admin token. participant 화면은 'write' = participant token (없으면 admin token) — admin 도 같은 작성 흐름
   const isDefaultVariant = NODE_MODE === 'measured' && SOLVER === CFG.INSERT_SOLVER && NODE_FONT === CFG.NODE_FONT;
   const repo = window.PlantTreeRepository.createRepository({ storage: localStorage, storageKey: STORAGE_KEY, serverEnabled: isDefaultVariant, strictOffline: true, getToken: () => Auth.getToken(authRole) });   // strictOffline: 서버가 확인한 TREE 만 localStorage(cache)에 쓴다
   let booted = false, conflictPending = false;
-  const parseTree = (json) => { try { return json ? PlantTree.fromJSON(json, { measure, nodeMode: NODE_MODE, solver: SOLVER }) : null; } catch (e) { return null; } };
+  const parseTree = (json) => { try { if (!json) return null; const t = PlantTree.fromJSON(json, { measure, nodeMode: NODE_MODE, solver: SOLVER }); t.applySeedTexts(Seeds.SEEDS); return t; } catch (e) { return null; } };   // 저장된 root text 대신 현재 seedSentence 를 쓴다
   function save() {   // → Promise<'saved'|'conflict'|'offline'|'local'> (booted 전이면 undefined)
     if (!booted) return undefined;
     return repo.save(tree.toJSON()).then((st) => {
@@ -141,47 +141,36 @@
     setTimeout(monitor, CFG.CONNECTION.CHECK_INTERVAL_MS);
   }
 
-  // ── SEED 별도 렌더 경로 ───────────────────────────────────────
-  // 일반 문장 노드와 완전히 분리되어 있다. 아이콘을 바꾸려면 seedIcon() 만 교체하면 된다.
-  // 좌표는 아이콘 "아래 중앙"이 (0,0), 위쪽이 -y (SVG 화면 좌표). size = 아이콘 높이.
-  // 아이콘 path 는 src/seed-icon.js (assets/icons/seed.svg 와 같은 도형). S = 아이콘 높이, 폭은 비율대로. 아래 중앙이 (0,0).
+  // ── SEED 렌더 ─────────────────────────────────────────────────
+  // SEED 는 domain 상 root 이다. 화면에는 (1) 가로 기준선 아래의 SEED 아이콘 (시각적 출발점) 과 (2) 기준선 위의 SEED 문장이 함께 보이고, 둘이 하나의 SEED 클릭 영역이다.
+  //  - 아이콘 path: src/seed-icon.js (assets/icons/seed.svg 와 같은 도형). S = 아이콘 높이, 폭은 비율대로. 색은 CSS(.seed-icon) 로 항상 검정.
+  //  - 문장: src/seeds.js 의 seedSentence → tree 의 root.text → (일반 문장과 같은) 줄바꿈 / w / h. 위치는 layout 의 root box 그대로 (x = root.x 가운데, 바닥 = root.y, 위쪽으로 쌓임) 이므로 충돌 판정에 이미 포함된다.
+  //  - trunk: 아이콘 위 → 기준선 → 문장 box 바닥. child 가지는 일반 부모처럼 문장 box 위 중앙(root.top, 충돌 판정 곡선과 같은 시작점)에서 갈라진다 → 가지가 문장을 관통하지 않는다.
   const SeedIcon = window.PlantTreeSeedIcon, seedIconW = (S) => (S * SeedIcon.WIDTH) / SeedIcon.HEIGHT;
-  const seedIcon = (S) => `<path class="seed-icon" transform="translate(${-seedIconW(S) / 2},${-S}) scale(${S / SeedIcon.HEIGHT})" d="${SeedIcon.PATH}"/>`;
-  const seedHasIcon = () => CFG.SEED_DISPLAY !== 'text';
-  const seedHasText = () => CFG.SEED_DISPLAY !== 'icon';
-  /** SEED 시각 기하 (data y, 위쪽이 +): 공통 분기점 → 가로선 → 아이콘. 모든 SEED 는 y=0 이다. */
+  // 식물별 씨앗 라인드로잉(src/seeds.js 의 seedSvg): 불러온 것만 쓴다. 없는 SEED 는 기존 generic 씨앗 아이콘 (공중 씨앗도 나오지 않는다)
+  const seedArt = {};   // seedId → { href, aspect(가로/세로) }
+  const loadSeedArt = () => Promise.all(Seeds.SEEDS.filter((s) => s.seedSvg).map((s) => new Promise((res) => {
+    const im = new Image(); im.onload = () => { seedArt[s.id] = { href: s.seedSvg, aspect: im.naturalWidth && im.naturalHeight ? im.naturalWidth / im.naturalHeight : 1 }; res(); };
+    im.onerror = () => { console.warn('[seed art] load failed:', s.seedSvg); res(); }; im.src = s.seedSvg; })));
+  const iconW = (id, S) => (seedArt[id] ? S * seedArt[id].aspect : seedIconW(S));
+  /** 가로선 아래 씨앗: 투명 hit rect 가 있는 wrapper (hover 시 CSS scale 만). 좌표 원점 = 아이콘 아래 중앙, 위쪽이 -y */
+  const seedIcon = (id, S) => { const w = iconW(id, S), art = seedArt[id];
+    return `<g class="seed-icon-wrap"><rect class="icon-hit" x="${-w / 2}" y="${-S}" width="${w}" height="${S}"/>` +
+      (art ? `<image class="seed-art" href="${esc(art.href)}" x="${-w / 2}" y="${-S}" width="${w}" height="${S}" preserveAspectRatio="xMidYMid meet"/>`
+        : `<path class="seed-icon" transform="translate(${-w / 2},${-S}) scale(${S / SeedIcon.HEIGHT})" d="${SeedIcon.PATH}"/>`) + '</g>'; };
+  /** SEED 시각 기하 (data y, 위쪽이 +). 모든 SEED 는 y=0 이다. 위에서부터: 문장 box [base, top] → 기준선 → 아이콘 [iconBottom, iconTop]. */
   function seedGeom(root) {
-    const fork = root.y + CFG.BRANCH_ORIGIN_OFFSET, ground = fork - CFG.TRUNK_ABOVE_GROUND;
-    const iconTop = ground - CFG.SEED_ICON_GAP, iconBottom = seedHasIcon() ? iconTop - CFG.SEED_ICON_SIZE : iconTop;
-    const labelBottom = seedHasText() ? iconBottom - CFG.SEED_LABEL_GAP - CFG.LINE_HEIGHT : iconBottom;
-    return { fork, ground, iconTop, iconBottom, bottom: labelBottom };
+    const base = root.y, ground = base - CFG.TRUNK_ABOVE_GROUND, iconTop = ground - CFG.SEED_ICON_GAP, iconBottom = iconTop - CFG.SEED_ICON_SIZE;
+    return { base, top: root.top, ground, iconTop, iconBottom };
   }
+  /** 아이콘 + 문장. 좌표 원점 = 아이콘 아래 중앙. 문장에는 node 단위 sway 가 없다 (TREE 단위 skew 만 — 땅 쪽 기준점). */
   function seedSvg(n, g, X, Y, cls) {
-    const S = CFG.SEED_ICON_SIZE, bottomY = Y(g.iconBottom);
-    let s = `<g class="${cls}" data-id="${n.id}" transform="translate(${X(n.x)},${bottomY})">`;
-    const hitW = Math.max(seedHasIcon() ? seedIconW(S) : 0, seedHasText() ? n.w : 0), hitH = Y(g.bottom) - Y(g.iconTop) + 0;
-    s += `<rect class="hit" x="${-hitW / 2}" y="${Y(g.iconTop) - bottomY}" width="${hitW}" height="${hitH}"/>`;
-    if (seedHasIcon()) s += seedIcon(S);
-    if (seedHasText()) s += `<text class="t seed-name" font-weight="${n.fontWeight}" x="0" y="${CFG.SEED_LABEL_GAP + CFG.LINE_HEIGHT / 2}">${esc(n.lines.join(' '))}</text>`;
-    return s + '</g>';
-  }
-  /**
-   * SEED 의 direct child 가지는 "공통 분기점(fork)" 에서 시작하는 곡선으로 그린다 (표현 전용, 충돌 판정용 곡선은 그대로).
-   * 그린 곡선이 (충돌 판정에 쓰이는 곡선과 달라서) 보이는 어떤 박스를 관통하게 되면 false —
-   * 이 경우 원래(충돌 판정과 같은) 곡선에 fork 에서 올라오는 수직 구간만 덧붙이는 방식으로 되돌린다 → 화면상 새 관통이 생기지 않는다.
-   * 항상 "최종(S1) 좌표" 로 판정하므로 애니메이션 중에도 결과가 바뀌지 않는다.
-   */
-  function rootChildClear(n, root, geo) {
-    const k = CFG.BRANCH_CURVE_K, x0 = root.x, y0 = geo.fork, dy = n.y - y0;
-    const p = [[x0, y0], [x0, y0 + dy * k], [n.x, n.y - dy * k], [n.x, n.y]];
-    const S = CFG.BRANCH_SAMPLES, pts = []; let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (let i = 1; i < S; i++) {
-      const t = i / S, u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
-      const x = a * p[0][0] + b * p[1][0] + c * p[2][0] + d * p[3][0], y = a * p[0][1] + b * p[1][1] + c * p[2][1] + d * p[3][1];
-      pts.push({ x, y }); minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-    }
-    const fake = { bbox: { minX, maxX, minY, maxY }, samples: pts };
-    return !tree.solid.some((b) => b !== n && b.id !== n.parentId && tree._branchHits(fake, b));
+    const S = CFG.SEED_ICON_SIZE, bottomY = Y(g.iconBottom), sTop = Y(g.top), sBase = Y(g.base);
+    // 씨앗 그림(.seed-icon-wrap: hover 확대 + click → 식물 drawer)과 seedSentence(.seed-sentence-g: 일반 문장처럼 click → 새 child 작성)는 서로 다른 클릭 영역이다
+    let s = `<g class="${cls}" data-id="${n.id}" transform="translate(${X(n.x)},${bottomY})">` + seedIcon(n.id, S) +
+      `<g class="seed-sentence-g"><rect class="hit${dev.dbg ? ' dbg' : ''}" x="${-n.w / 2}" y="${sTop - bottomY}" width="${n.w}" height="${sBase - sTop}"/>`;
+    n.lines.forEach((ln, i) => { s += `<text class="t seed-sentence" font-weight="${n.fontWeight}" x="0" y="${Y(g.base + n.h) - bottomY + CFG.NODE_PAD + CFG.LINE_HEIGHT * (i + 0.5)}">${esc(ln)}</text>`; });
+    return s + '</g></g>';
   }
 
   // ── 성장 애니메이션 (렌더링 전용) ──────────────────────────────
@@ -189,7 +178,7 @@
   // 새 layout 계산 / 좌표 변경 / 충돌 판정 변경 없음. 움직이지 않은 node 는 from == final 이라 전혀 움직이지 않는다.
   const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
   const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  let anim = null;   // { t0, dur, from: Map(id → [x,y] S0), news: Set(id), clear: Map(id → bool), raf }
+  let anim = null;   // { t0, dur, from: Map(id → [x,y] S0), news: Set(id), raf }
   const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   /** 3차 베지어 [p0..p3] 의 [0,g] 구간(de Casteljau). 끝점 = 곡선 위 t=g 지점 */
   function bezierPrefix(p, g) {
@@ -202,7 +191,7 @@
   function startAnim(from, news) {
     const dur = CFG.ANIMATION_DURATION;
     if (!(dur > 0) || reduceMotion()) { render(); return; }
-    anim = { t0: performance.now(), dur, from, news: new Set(news), clear: new Map(), raf: 0 };
+    anim = { t0: performance.now(), dur, from, news: new Set(news), raf: 0 };
     drawFrame(true);
     const step = () => {
       if (!anim) return;
@@ -223,20 +212,16 @@
     const M = CFG.CANVAS_MARGIN, dbg = dev.dbg;
     const b = tree.bounds();
     const geo = seedGeom(tree.nodes.get(tree.roots[0]));
-    const below = Math.max(0, -geo.bottom) + 8;      // data y=0 아래(가로선/SEED 아이콘 영역)에 필요한 여백
+    const below = Math.max(0, -geo.iconBottom) + 8;      // data y=0 아래(가로선 / SEED 아이콘 영역)에 필요한 여백
     // camera: bounds 중심 recenter 없음. ox/width/height 는 필요할 때만 늘어난다 (src/viewport.js). 가로선 폭 = max(콘텐츠 폭, 화면 폭)
     const fr = Viewport.computeFrame(frameState, b, { viewW: viewport.clientWidth, M, below, seedX: meanRootX(), scrollLeft: viewport.scrollLeft });   // seedX 는 첫 framing(최초/초기화/불러오기)에서만 쓰인다: 모든 SEED 의 평균 x
     frameState = fr.state;
     const { ox, width, height } = fr;
     const X = (x) => x + ox, Y = (y) => height - M - below - y;    // data x → screen x, data y(up) → screen y(down)
 
-    // 맨 뒤: 기준선 아래 dot 영역(순수 decoration, SVG pattern) → 기준선 → trunk/branch → SEED → 문장 text (그리는 순서 = z-order)
-    // pattern 의 원점은 SEED x / 기준선 y 에 고정해서, 캔버스 크기가 바뀌어도 dot 이 TREE 에 대해 흔들리지 않는다.
-    const gy = Y(geo.ground), dgx = CFG.GROUND_DOT_GAP_X, dgy = CFG.GROUND_DOT_GAP_Y;
-    let out = `<defs><pattern id="groundDots" patternUnits="userSpaceOnUse" x="${X(tree.nodes.get(tree.roots[0]).x)}" y="${gy}" width="${dgx}" height="${dgy}">` +
-      `<circle class="dot" cx="${dgx / 2}" cy="${dgy / 2}" r="${CFG.GROUND_DOT_RADIUS}" fill-opacity="${CFG.GROUND_DOT_OPACITY}"/></pattern></defs>` +
-      `<rect id="groundArea" x="0" y="${gy + 0.5}" width="${width}" height="${Math.max(0, height - gy - 0.5)}" fill="url(#groundDots)"/>` +
-      `<line id="ground" x1="0" x2="${width}" y1="${gy + 0.5}" y2="${gy + 0.5}"/>`;
+    // 맨 뒤: 기준선 → trunk/branch → SEED → 문장 text (그리는 순서 = z-order)
+    const gy = Y(geo.ground);
+    let out = `<line id="ground" x1="0" x2="${width}" y1="${gy + 0.5}" y2="${gy + 0.5}"/>`;
     // idle sway 용 시각 grouping: TREE(SEED 하나) 별로 branch 층 / node 층을 각각 <g class="sway-tree"> 로 감싼다 (두 층에 같은 변환 → 가지와 글씨가 같이 움직인다).
     // 층 순서(모든 branch → 모든 node)와 각 층 안의 순서는 그대로다. 좌표 / 저장 데이터는 바뀌지 않는다 — 평소에는 아무 변환도 없는 빈 wrapper 일 뿐이다.
     const Sway = window.PlantTreeSway, SW = CFG.SWAY, rootMap = new Map(), treeH = new Map(), bufB = new Map(), bufN = new Map();
@@ -245,9 +230,9 @@
       const rid = n.parentId ? rootMap.get(n.parentId) : n.id; rootMap.set(n.id, rid);
       if (!n.deleted && n.parentId) treeH.set(rid, Math.max(treeH.get(rid), n.y + n.h));
     }
-    for (const rid of tree.roots) {                  // SEED → 단일 중앙 trunk → 공통 분기점
+    for (const rid of tree.roots) {                  // SEED 아이콘 → trunk → SEED 문장 box 바닥
       const r = tree.nodes.get(rid), rg = seedGeom(r);
-      bufB.set(rid, bufB.get(rid) + `<line class="branch trunk" x1="${X(r.x)}" x2="${X(r.x)}" y1="${Y(rg.iconTop)}" y2="${Y(rg.fork)}"/>`);
+      bufB.set(rid, bufB.get(rid) + `<line class="branch trunk" x1="${X(r.x)}" x2="${X(r.x)}" y1="${Y(rg.iconTop)}" y2="${Y(rg.base)}"/>`);
     }
     // 현재 프레임의 node 위치 P(id) 와 branch 를 같이 계산한다 (parent 가 항상 먼저 나온다).
     //  - 기존 node: S0 → S1 보간 (이동 없으면 정지)   - 새 node: branch 곡선(최종 위치까지)의 성장 끝점을 따라 올라온다
@@ -256,15 +241,9 @@
     const P = new Map(), fresh = (id) => anim && anim.news.has(id);
     for (const n of tree.order) {
       if (!n.parentId) { P.set(n.id, [n.x, n.y]); continue; }
-      const par = tree.nodes.get(n.parentId), pp = P.get(par.id), isRoot = !par.parentId;
+      const par = tree.nodes.get(n.parentId), pp = P.get(par.id);
       const fin = [n.x, n.y];
-      let origin, bezStart, stub = false;
-      if (isRoot) {
-        const g0 = seedGeom(par); origin = [par.x, g0.fork];
-        let clear = anim ? anim.clear.get(n.id) : undefined;
-        if (clear === undefined) { clear = rootChildClear(n, par, g0); if (anim) anim.clear.set(n.id, clear); }
-        stub = !clear; bezStart = clear ? origin : [par.x, par.top];
-      } else bezStart = origin = [pp[0], pp[1] + par.h];
+      const bezStart = [pp[0], pp[1] + par.h];   // SEED 도 일반 부모처럼 box 위 중앙에서 시작
       let cur = fin, g = 1;
       if (fresh(n.id)) g = e;
       else if (anim && anim.from.has(n.id)) cur = lerp2(anim.from.get(n.id), fin, e);
@@ -274,7 +253,7 @@
       if (n.deleted && !CFG.SHOW_DELETED_BRANCH) continue;
       const q = seg.map(([x, y]) => `${X(x)},${Y(y)}`);
       const rb = rootMap.get(n.id);
-      bufB.set(rb, bufB.get(rb) + `<path class="branch${n.deleted ? ' deleted' : ''}" data-for="${n.id}" d="M${stub ? `${X(origin[0])},${Y(origin[1])} L` : ''}${q[0]} C${q[1]} ${q[2]} ${q[3]}"/>`);
+      bufB.set(rb, bufB.get(rb) + `<path class="branch${n.deleted ? ' deleted' : ''}" data-for="${n.id}" d="M${q[0]} C${q[1]} ${q[2]} ${q[3]}"/>`);
     }
     const hl = dev.hl;
     for (const n of tree.order) {
@@ -282,7 +261,7 @@
       const cls = ['node', n.parentId ? '' : 'seed', n.id === targetId ? 'target' : '',
         hl && movedIds.has(n.id) ? 'moved' : '', hl && freshIds.has(n.id) ? 'fresh' : ''].filter(Boolean).join(' ');
       const rn = rootMap.get(n.id);
-      if (!n.parentId) { bufN.set(rn, bufN.get(rn) + seedSvg(n, seedGeom(n), X, Y, cls)); continue; }   // SEED 는 문장 노드와 다른 경로로 렌더 (sway 대상 아님: 땅에 붙어 있다)
+      if (!n.parentId) { bufN.set(rn, bufN.get(rn) + seedSvg(n, seedGeom(n), X, Y, cls)); continue; }   // SEED: node 단위 sway 없음 (TREE skew 만 — 바닥 쪽이라 거의 안 움직인다)
       // 박스(border/fill)는 그리지 않는다. 투명한 hit area 만 실측 박스 크기로 둔다. 이름(name)은 표시하지 않는다.
       const pos = P.get(n.id), op = fresh(n.id) ? Math.max(0, Math.min(1, (e - 0.25) / 0.75)) : 1;   // 새 문장: 가지가 자라는 동안 서서히 나타남
       let g = `<g class="${cls}" data-id="${n.id}"${op < 1 ? ` opacity="${op.toFixed(3)}"` : ''} transform="translate(${X(pos[0] - n.w / 2)},${Y(pos[1] + n.h)})">` +
@@ -299,6 +278,7 @@
     svg.setAttribute('width', width); svg.setAttribute('height', height);
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.innerHTML = out;
+    floatState = { ox, width, height, X, Y, gy, obstacles: anim ? null : Floating.buildObstacles(tree.order, tree.nodes) };
 
     // 트리가 커져도 보던 위치(아래/SEED 기준)가 흔들리지 않도록 스크롤 보정
     if (prevCanvas) {   // 왼쪽/위쪽 확장 때문에 ox/height 가 늘어난 만큼만 보정 → screenX = worldX + ox - scrollLeft 불변
@@ -307,23 +287,37 @@
     }
     prevCanvas = { ox, height, X, Y, frame: fr };
     if (withPanel) renderPanel(width, height);
-    updateSeedHint();
+    updateFloating(true);
   }
 
-  // ── SEED 안내 문구 (UI overlay: #stage 위에 고정, SEED / TREE layout 과 무관) ──
-  // 판단과 위치 모두 실제 화면 좌표(getBoundingClientRect)로 한다: 어느 SEED 아이콘이든 #viewport 안에 (일부라도) 보이면 하나만 표시하고,
-  // Y 는 보이는 SEED 아이콘의 화면상 세로 중심에 맞춘다 (모든 SEED 는 같은 높이). 스크롤 / resize / 다시 그릴 때마다 갱신한다.
-  const seedHint = $('#seed-hint');
-  { const label = document.createElement('span'); label.className = 'hint-label'; label.textContent = CFG.UI_TEXT.SEED_HINT_LABEL;   // "hint." 만 굵게, 나머지는 보통 굵기
-    seedHint.append(label, ' ' + CFG.UI_TEXT.SEED_HINT); }
-  function updateSeedHint() {
-    const vr = viewport.getBoundingClientRect(), sr = $('#stage').getBoundingClientRect();
-    const visible = [...svg.querySelectorAll('.node.seed .seed-icon')].map((el) => el.getBoundingClientRect())
-      .filter((r) => r.width > 0 && r.right > vr.left && r.left < vr.right && r.bottom > vr.top && r.top < vr.bottom);
-    seedHint.hidden = visible.length === 0;
-    if (visible.length) seedHint.style.top = ((visible[0].top + visible[0].bottom) / 2 - sr.top) + 'px';
+  // ── 공중 씨앗 (visual / click only): TREE 와 분리된 #floating-seeds layer. TREE JSON · 저장 · solver 와 무관하다. 계산은 src/floating-seeds.js ──
+  //  world(data) 좌표로 chunk 단위 생성: 보이는 chunk + buffer 만 그리고, 화면에서 멀어진 chunk 의 element 는 다음 갱신 때 사라진다 (DOM 이 쌓이지 않는다).
+  const Floating = window.PlantTreeFloatingSeeds, floatSvg = $('#floating-seeds'), floatOn = CFG.ENABLE_FLOATING_SEEDS && !labMode;
+  let floatState = null, floatKey = '', floatCache = new Map();
+  function updateFloating(force) {
+    if (!floatOn || !floatState || !floatState.obstacles) return;   // 성장 애니메이션 중에는 갱신하지 않는다 (끝나면 render → 다시 호출)
+    const { ox, width, height, X, Y, gy, obstacles } = floatState, ids = Seeds.SEEDS.filter((s) => seedArt[s.id]).map((s) => s.id);
+    if (!ids.length) { if (floatSvg.firstChild) floatSvg.textContent = ''; return; }
+    const vw = viewport.clientWidth, sl = viewport.scrollLeft, center = sl + vw / 2 - ox, half = vw / 2 + CFG.FLOATING_SEED_BUFFER_PX;
+    const floatH = Math.max(height, viewport.clientHeight), off = floatH - height;   // TREE 가 화면보다 낮으면 (world 는 아래 정렬) 위쪽 빈 화면까지 씨앗 layer 를 늘린다
+    if (force) floatCache.clear();
+    const chunks = Floating.visibleChunks(center - half, center + half, CFG), bounds = { minX: -ox, maxX: width - ox };   // world 밖으로는 놓지 않는다
+    const all = [];
+    for (const c of chunks) { if (!floatCache.has(c)) floatCache.set(c, Floating.placeChunk(c, CFG, ids, (id) => seedArt[id].aspect, obstacles, bounds)); all.push(...floatCache.get(c)); }
+    for (const c of [...floatCache.keys()]) if (!chunks.includes(c)) floatCache.delete(c);   // 멀어진 chunk 는 버린다
+    const picked = Floating.pickNearest(all, ids, center, CFG.FLOATING_SEED_PER_KIND), key = floatH + '|' + picked.map((p) => p.key).sort().join(',');
+    if (!force && key === floatKey) return;
+    floatKey = key; picked.sort((a, b) => (a.key < b.key ? -1 : 1));   // DOM 순서도 항상 같게
+    floatSvg.setAttribute('width', width); floatSvg.setAttribute('height', floatH); floatSvg.setAttribute('viewBox', `0 0 ${width} ${floatH}`);
+    let html = '';
+    for (const p of picked) {
+      const cx = X(p.x), cy = off + Y(p.y), top = cy - p.h / 2;
+      if (top < 0 || cy + p.h / 2 > off + gy) continue;   // canvas 위쪽을 벗어난 것 (화면이 낮을 때)
+      html += `<g class="floating-seed" data-seed="${p.seedId}" transform="rotate(${p.rot.toFixed(1)} ${cx} ${cy})"><image class="seed-scale" href="${esc(seedArt[p.seedId].href)}" x="${cx - p.w / 2}" y="${top}" width="${p.w}" height="${p.h}" preserveAspectRatio="xMidYMid meet"/></g>`;   // opacity 없음 (문장 글씨와 같은 불투명)
+    }
+    floatSvg.innerHTML = html;
   }
-  viewport.addEventListener('scroll', updateSeedHint, { passive: true });
+  viewport.addEventListener('scroll', () => updateFloating(false), { passive: true });
 
   function renderPanel(width, height) { if (dev.onDraw) dev.onDraw(width, height); }   // Layout Lab 의 진단 panel (일반 실행에서는 아무것도 하지 않는다)
 
@@ -343,7 +337,7 @@
   }
   renderServerIndicator({ usage: null });
 
-  window.addEventListener('resize', () => { render(); updateSeedHint(); });   // 가로선 폭 = 보이는 화면 폭
+  window.addEventListener('resize', () => { render(); });   // 가로선 폭 = 보이는 화면 폭
 
   /** 명시적인 사용자 동작(“SEED로 이동”)에서만 호출한다. 자동 호출 금지. */
   function scrollToSeed(seedId) {
@@ -401,6 +395,7 @@
   pv.addEventListener('cancel', (e) => { if (pvNotice.isOpen()) { e.preventDefault(); pvNotice.close(); } });   // ESC: 알림이 떠 있으면 알림만 닫는다
   let lastPrint = null, savingPrint = false;
   { const root = document.documentElement.style, P = CFG.PRINT;   // 출력 임시값은 config PRINT 한 곳 → CSS 변수
+    root.setProperty('--seed-hover-scale', CFG.SEED_HOVER_SCALE); root.setProperty('--seed-hover-ms', CFG.SEED_HOVER_TRANSITION_MS + 'ms');
     root.setProperty('--print-width-mm', P.PAPER_WIDTH_MM); root.setProperty('--print-padding-x-mm', P.PADDING_X_MM); root.setProperty('--print-padding-y-mm', P.PADDING_Y_MM);
     root.setProperty('--print-title-size-mm', P.TITLE_SIZE_MM); root.setProperty('--print-title-weight', P.TITLE_WEIGHT); root.setProperty('--print-title-line-height', P.TITLE_LINE_HEIGHT);
     root.setProperty('--print-body-size-mm', P.BODY_SIZE_MM); root.setProperty('--print-body-line-height', P.BODY_LINE_HEIGHT);
@@ -552,14 +547,16 @@
     if (drawer.isOpen() && !dlg.open) drawer.close();
   });
 
+  // 공중 씨앗 click → 같은 seedId 의 기존 식물 drawer (문장 작성 / node 선택 / 새 SEED 없음). 가로선 아래 씨앗도 click 으로만 drawer 를 연다 (아래 svg click handler) — hover 는 크기만 바뀐다
+  floatSvg.addEventListener('click', (e) => { const el = e.target.closest('.floating-seed'); if (!el) return; e.stopPropagation(); drawer.open(el.dataset.seed); });
   svg.addEventListener('click', async (e) => {
+    const icon = e.target.closest('.seed-icon-wrap');   // 씨앗 그림 → 식물 설명 drawer (문장 작성은 열지 않는다)
+    if (icon) { const sg = icon.closest('.node.seed'); if (sg) { drawer.open(sg.dataset.id); if (labMode) { targetId = sg.dataset.id; render(); } } return; }   // Lab 의 개발 패널만 targetId 를 쓴다
     const g = e.target.closest('.node');
     if (!g) return;
-    const n = tree.nodes.get(g.dataset.id);
-    if (n && !n.parentId) { drawer.open(n.id); targetId = n.id; render(); return; }   // SEED: 문장 입력창이 아니라 식물 정보 drawer (targetId = 개발 패널 버튼의 대상)
-    if (!canInteract) return;   // viewer: 문장은 선택 / 입력 팝업 없음 (CSS 로 이미 클릭이 안 되고, 여기서도 한 번 더 막는다)
+    if (!canInteract) return;   // viewer: 문장 (seedSentence 포함)은 선택 / 입력 팝업 없음 (CSS 로 이미 클릭이 안 되고, 여기서도 한 번 더 막는다)
     if (!(await ensureCanWrite())) return;   // 장애 중 / 작성 권한 없음이면 새 문장 작성을 시작하지 않는다 (장애는 상단 status, 권한은 안내 popup)
-    openEditor(g.dataset.id);
+    openEditor(g.dataset.id);   // seedSentence 도 일반 문장처럼: 이 id(= SEED root id)를 parent 로 기존 add-child 흐름 (120자 제한 포함)
   });
 
   // ── idle sway (visual only): 입력이 CFG.SWAY.IDLE_START_MS 동안 없으면 svg 에 class 'sway' 를 붙여 CSS animation 을 켠다. 입력이 있으면 즉시 떼고 원래 위치로 돌려보낸다.
@@ -602,6 +599,7 @@
   }
 
   async function boot() {
+    await loadSeedArt();
     try { const r = await repo.load(); tree = parseTree(r.tree) || newTree(); } catch (e) { tree = newTree(); }
     targetId = tree.roots[0];
     booted = true;

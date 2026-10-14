@@ -65,7 +65,7 @@
       const tree = new PlantTree({ nodeMode: o.nodeMode, measure: o.measure, solver: o.solver, config: o.config, seeds: Seeds.SEEDS });
       const themeById = {}, treeIds = {};
       for (const s of Seeds.SEEDS) {
-        const list = data[s.id], ids = [s.id];
+        const list = data[s.id] || [], ids = [s.id];   // fixture 문장이 아직 없는 SEED (양미역취 / 털물참새피)는 SEED 만
         list.forEach((d, i) => {
           const pid = SHAPE[i] < 0 ? s.id : ids[SHAPE[i] + 1];
           const n = tree._newNode(pid, { text: d.text });     // solver 없이 직접 생성
