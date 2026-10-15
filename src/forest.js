@@ -50,6 +50,7 @@
     const left = roots.slice(0, h), right = roots.slice(h + 1);
     const slot = tree.cfg.NODE_WIDTH + tree.cfg.BOX_CLEARANCE, Dmax = Math.round(F.MAX_SHIFT_SLOTS * slot);
     const json = tree.toJSON(), Tree = tree.constructor;
+    const seedOverlap0 = tree.fixedBoxes.length ? new Set(tree.order.filter((n) => n.parentId && !n.deleted && tree.fixedConflictsFor(n).length).map((n) => n.id)) : null;
     let tested = 0;
 
     const shiftsOf = (opt, D) => {
@@ -62,9 +63,10 @@
       if (tree._deadline && now() >= tree._deadline) throw { timeBudget: true };   // insertion 전체 deadline 공유
       tested++;
       const c = Tree.fromJSON(json, { measure: tree.measure, nodeMode: tree.nodeMode, solver: 'repair', config: tree.cfg });
-      c._deadline = tree._deadline;
+      c._deadline = tree._deadline; if (tree.fixedBoxes.length) c.setFixedObstacles(tree.fixedBoxes);   // 공중 씨앗 장애물도 복제본에 전달
       applyShifts(c, shiftsOf(opt, D), +1);
       if (c.findConflicts().length) return false;                        // 이동 자체가 새 충돌을 만들면 후보가 아니다
+      if (seedOverlap0 && c.order.some((n) => n.parentId && !n.deleted && !seedOverlap0.has(n.id) && c.fixedConflictsFor(n).length)) return false;   // 그룹 이동으로 문장이 새로 공중 씨앗과 겹치게 되면 후보가 아니다
       const r = c._addChildRepair(c.nodes.get(parent.id), data, { MAX_STAGE: F.DRY_RUN_MAX_STAGE });
       if (r.timedOut) throw { timeBudget: true };
       return !r.unresolved;

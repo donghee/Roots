@@ -82,6 +82,7 @@
       this.roots = [];
       this.order = [];
       this.solid = [];
+      this.fixedBoxes = [];            // 공중 씨앗 bbox (placement exclusion). TREE node 가 아니다 — 저장 / order / bounds / solid 에 들어가지 않고, 새 node 의 최종 위치 검사에만 쓰인다
       this._nextId = 1;
       this._nextSeq = 1;
       if (opts.seeds) this._createSeeds(opts.seeds);                 // 명시적 SEED 목록 (id/name): 하나의 canvas 에 나란히, TREE 마다 하나
@@ -155,6 +156,25 @@
         root.children.push(c.id);
         this.recompute();
       });
+    }
+
+    /**
+     * 공중 씨앗 bbox 설정 (placement exclusion). list = [{ x(가운데), y(바닥), w, h }] (data 좌표). 저장되지 않으며 TREE node 가 아니다.
+     * 새 node 의 최종 위치만 이 box 를 피한다 (기존 node 는 씨앗 때문에 repair 대상이 되지 않는다). 씨앗은 움직이지 않고, 가지는 통과할 수 있다. 후보가 겹치면 그 후보만 버리고 solver 가 계속 탐색한다.
+     */
+    setFixedObstacles(list) {
+      this.fixedBoxes = (list || []).map((b, i) => ({ id: 'fixed:' + i, fixed: true, parentId: null, children: [], seq: Infinity, deleted: false,
+        x: b.x, y: b.y, w: b.w, h: b.h, top: b.y + b.h, samples: null, bbox: null, lines: [] }));
+    }
+
+    /** 새 node n 이 씨앗 bbox 와 겹치는 box 충돌 목록 (findConflicts 와 같은 형식, b = 씨앗). */
+    fixedConflictsFor(n) {
+      const out = [], C = this.cfg.BOX_CLEARANCE;
+      for (const b of this.fixedBoxes) {
+        const ddx = Math.abs(n.x - b.x), span = (n.w + b.w) / 2 + C;
+        if (ddx < span && n.y < b.top + C && b.y < n.top + C) out.push({ type: 'box', a: n, b, need: span - ddx });
+      }
+      return out;
     }
 
     /** 노드가 속한 TREE 의 root(SEED) id */
@@ -264,7 +284,7 @@
       for (const n of o) {
         if (!n.samples) continue;
         for (const b of o) {
-          if (b === n || b.id === n.parentId) continue;
+          if (b === n || b.id === n.parentId || b.fixed) continue;
           const hit = this._branchHits(n, b);
           if (hit) out.push({ type: 'branch', c: n, b, minX: hit.minX, maxX: hit.maxX });
         }
@@ -340,10 +360,11 @@
       for (const b of this.solid) {
         if (b !== n && this._boxesOverlap(n, b)) return true;
       }
+      if (this.fixedBoxes.length && this.fixedConflictsFor(n).length) return true;
       this._sampleBranch(n);
       for (const b of this.solid) {
         if (b === n) continue;
-        if (b.id !== n.parentId && this._branchHits(n, b)) return true;
+        if (b.id !== n.parentId && !b.fixed && this._branchHits(n, b)) return true;
         if (b.samples && b.parentId !== n.id && this._branchHits(b, n)) return true;
       }
       return false;

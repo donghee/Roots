@@ -93,7 +93,9 @@
     SEED_ICON_GAP: 36,          // 가로 기준선과 아이콘 꼭대기 사이 간격(px)
     TRUNK_ABOVE_GROUND: 16,     // 가로선과 그 위 SEED 문장 box 바닥(y=0) 사이 간격(px). 아이콘은 가로선 아래, 문장은 가로선 위. 이전 24
 
-    SERVER_ICON_STROKE: 0.8,    // 우상단 sun(서버 indicator) 선 굵기
+    SUN_SVG: './assets/icons/sun.svg',
+    SUN_CORE_SVG: './assets/icons/sun-core.svg',   // 태양 중앙 원 모양 (CSS mask 로만 쓴다 — 그 안을 테마 배경색으로 채워 TREE 를 가림, 메인 화면만)
+    SUN_SIZE: 120,              // sun 가로 폭(px). 이전 선형 sun 40px 의 3배. 높이는 SVG 비율대로 (위치는 index.html #server-indicator 의 top / right 그대로)
     SEED_DRAWER_WIDTH: 380,     // 오른쪽 SEED 정보 drawer 폭(px). overlay 이므로 TREE canvas/scroll 에 영향 없음
     DRAG_PAN_THRESHOLD: 4,      // 이 거리(px) 이상 움직이면 클릭이 아니라 드래그 이동으로 본다
     ANIMATION_DURATION: 1500,   // addChild 성장 애니메이션(ms). 0 이면 즉시 반영. 렌더링 전용 (S0→S1 보간만 하고 solver/좌표는 건드리지 않음)
@@ -147,10 +149,11 @@
     FLOATING_SEED_CHUNK_WIDTH: 750,    // world x 를 이 폭의 chunk 로 나눈다 (종류마다 chunk 당 후보 1개 → 화면 폭 ≈ 2 chunk). 보이는 chunk + buffer 만 계산한다
     FLOATING_SEED_BUFFER_PX: 600,      // 화면 밖 이만큼까지 chunk 를 미리 만든다
     FLOATING_SEED_PER_KIND: 2,         // 현재 보이는 범위에서 식물마다 보여 줄 씨앗 수 (chunk 마다가 아니다). 5종 × 2 = 10개
-    FLOATING_SEED_MIN_SIZE: 36, FLOATING_SEED_MAX_SIZE: 72,                // 씨앗 높이(px)
+    // 공중 씨앗 크기 = SEED_ICON_SIZE (가로선 아래 씨앗과 같은 render 높이, 폭은 식물별 원본 비율) — 별도 크기 설정 없음
     FLOATING_SEED_MIN_ROTATION: -35, FLOATING_SEED_MAX_ROTATION: 35,        // 도
-    FLOATING_SEED_MIN_Y: 140, FLOATING_SEED_MAX_Y: 560,                    // 가로선 위(data y) 배치 범위 — canvas 높이와 무관해야 위치가 안 변한다
-    FLOATING_SEED_CLEARANCE: 24,       // 문장 box / 가지와 유지할 최소 간격(px)
+    FLOATING_SEED_MIN_Y: 140, FLOATING_SEED_MAX_Y: 700,                    // 가로선 위(data y) 배치 범위 — canvas 높이와 무관해야 위치가 안 변한다
+    FLOATING_SEED_OBSTACLE_MARGIN: 0,  // 새 문장이 공중 씨앗 bbox 를 피할 때의 추가 여백(px). solver 의 BOX_CLEARANCE(8px)가 그 위에 더해져 실제 간격은 약 8px
+    FLOATING_SEED_CLEARANCE: 4,        // 문장 text box 와 유지할 최소 간격(px). 가지와는 겹쳐도 된다 (씨앗은 가지 사이에 떠 있다)
     FLOATING_SEED_MAX_PLACEMENT_ATTEMPTS: 30,   // 겹치면 다른 후보를 이 횟수까지 시도, 계속 실패하면 그 씨앗은 생략
     PARTICIPANT_TEXT_MAX: 120,      // participant 가 새로 쓰는 문장의 최대 글자 수 (server.py MAX_PARTICIPANT_SENTENCE_LEN 과 같은 값). admin 은 제한 없음
     ARCHIVE_IMAGE_WIDTH_PX: 945,   // archive PNG 폭 (80mm ≈ 300dpi). 실제 프린터 DPI / printable width 가 아니다.
@@ -227,7 +230,7 @@
 
     // ── UI 문구 (임시: 추후 교체) ──
     UI_TEXT: Object.freeze({
-      NO_SPACE: ['공간이 없습니다.', '다른 문장을 선택해 주세요.'],
+      NO_SPACE: ['새로운 가지가 자랄 자리가 없습니다.', '다른 문장에서 이어가 주세요.'],
       OK: '확인',
       SAVE_PRINT_FAILED: ['출력 파일을 저장하지 못했습니다.'],
       SAVE_PRINT_OK: '출력 기록을 저장했습니다',
@@ -254,7 +257,12 @@
     CONNECTION: Object.freeze({ CHECK_INTERVAL_MS: 4000, CHECK_TIMEOUT_MS: 2500 }),   // 정상/장애 모두 이 간격으로 GET /api/tree 확인
 
     // ── 캔버스 ────────────────────────────────────────────────
+    VIEW_SCALE: 1.2,   // 화면 표시 배율 (participant / viewer 메인 화면만; Layout Lab 은 1). 좌표 / layout / 저장 데이터와 무관 — #world 의 CSS zoom 으로만 적용
     CANVAS_MARGIN: 80,
+    CANVAS_BOTTOM_MARGIN: 9.3,   // 메인 화면: 가로선 아래 씨앗 아이콘 ~ 캔버스 바닥 사이 여백 = (이 값 + 8) × VIEW_SCALE ≈ 22.5 화면 px (이전 17 → 32.5 화면 px 보다 10px 적다).
+    CANVAS_BOTTOM_MARGIN_LAB: 17,   // Layout Lab(admin iframe)은 기존 값 그대로.
+    LOGO_FONT_SIZE: 28,   // 메인 화면 상단 타이틀 글자 크기(px). 타이틀은 #world 밖이라 VIEW_SCALE 의 영향을 받지 않는다 → 이전 33px 의 85%. (index.html CSS 의 33px 는 Layout Lab 용으로 그대로 둔다)
+    LOGO_TOP: 38,   // 메인 화면 상단 타이틀(#logo) 위 여백(px). 이전 28 (index.html CSS 값은 Layout Lab 용으로 그대로 둔다). 위 / 좌우 여백은 CANVAS_MARGIN 그대로
 
     // ── UI ───────────────────────────────────────────────────
     SHOW_DELETED_TEXT: false,   // soft-deleted 문장 text 표시 (false = 숨김). collision 정책과 무관한 렌더 전용

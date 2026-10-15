@@ -41,6 +41,7 @@
       this.bounds0 = (ctx.baseB.maxX - ctx.baseB.minX) + ctx.baseB.maxY;
       this.rootIds = new Set(tree.roots);
       tree.recompute();
+      this.seedOverlap0 = new Set(); if (tree.fixedBoxes.length) for (const n of tree.order) if (n.parentId && !n.deleted && n !== this.node && tree.fixedConflictsFor(n).length) this.seedOverlap0.add(n.id);   // 씨앗을 모르고 놓인 기존 문장 (허용: 건드리지 않는다)
       this.base = new Map(); for (const n of tree.nodes.values()) this.base.set(n.id, [n.dx, n.level]);
       this.rootPos = new Map(); for (const id of this.rootIds) { const r = tree.nodes.get(id); this.rootPos.set(id, [r.x, r.y]); }
       this.ideal = this.node ? [this.node.x, this.node.y] : null;
@@ -101,12 +102,17 @@
             const span = (d.w + o.w) / 2 + t._boxGap(d, o), ddx = Math.abs(d.x - o.x);
             if (ddx < span && d.y < o.top + C && o.y < d.top + C) out.push({ type: 'box', a: d, b: o, need: span - ddx });
           }
-          if (d.samples && o.id !== d.parentId) { const h = t._branchHits(d, o); if (h) out.push({ type: 'branch', c: d, b: o, minX: h.minX, maxX: h.maxX }); }
+          if (d.samples && o.id !== d.parentId && !o.fixed) { const h = t._branchHits(d, o); if (h) out.push({ type: 'branch', c: d, b: o, minX: h.minX, maxX: h.maxX }); }
           if (!dirty.has(o.id) && o.samples && o.parentId !== d.id) { const h = t._branchHits(o, d); if (h) out.push({ type: 'branch', c: o, b: d, minX: h.minX, maxX: h.maxX }); }
         }
       }
+      if (t.fixedBoxes.length) for (const id of dirty) { const d = t.nodes.get(id); if (this.seedBad(d)) out.push(...t.fixedConflictsFor(d)); }   // 새 node + 이동해서 새로 씨앗과 겹치게 된 기존 node
       return out;
     }
+
+    /** 씨앗과 겹치면 안 되는 node: 새 node, 그리고 원래 겹치지 않았는데 repair 이동으로 새로 겹치게 된 기존 node (원래 겹치던 문장은 그대로 둔다) */
+    seedBad(n) { return !!n.parentId && !n.deleted && (n === this.node || !this.seedOverlap0.has(n.id)) && this.t.fixedConflictsFor(n).length > 0; }
+    seedConflicts() { const t = this.t, out = []; if (t.fixedBoxes.length) for (const n of t.order) if (this.seedBad(n)) out.push(...t.fixedConflictsFor(n)); return out; }
 
     /** insertion 전체 deadline(tree._deadline, 절대 ms) 초과 시 TIMEOUT 을 던진다. repair/ForestSolver 가 같은 deadline 을 공유한다. */
     tick() { const d = this.t._deadline; if (d && now() >= d) throw TIMEOUT; }
@@ -114,7 +120,7 @@
     evalState(delta, ops, parent, dirty) {
       this.tick(); this.apply(delta); this.evals++;
       let conflicts;
-      if (!parent) conflicts = this.t.findConflicts();
+      if (!parent) conflicts = this.t.findConflicts().concat(this.seedConflicts());
       else {
         const keep = parent.conflicts.filter((c) => (c.type === 'box' ? !(dirty.has(c.a.id) || dirty.has(c.b.id)) : !(dirty.has(c.c.id) || dirty.has(c.b.id))));
         conflicts = keep.concat(this.conflictsFor(dirty));
@@ -124,7 +130,7 @@
     }
 
     mark(id) {                     // 충돌에 등장한 노드는 이후 단계에서 movable 후보가 된다 (충돌 연결 영역)
-      if (this.rootIds.has(id) || this.stage.all || this.allowed.has(id)) return;
+      if (this.rootIds.has(id) || this.t.nodes.get(id) === undefined || this.stage.all || this.allowed.has(id)) return;   // 고정 장애물(공중 씨앗)은 움직일 수 없다
       this.allowed.add(id);
       if (has(this.stage.kinds, 'ancestor')) {                        // D+: 조상과 형제도 후보
         const t = this.t; let a = t.nodes.get(id), k = 0;
@@ -135,7 +141,7 @@
     }
 
     inSub(rootId, id) { let s = this.subSet.get(rootId); if (!s) { s = new Set(this.sub.get(rootId)); this.subSet.set(rootId, s); } return s.has(id); }
-    unitOk(id) { return !this.rootIds.has(id) && !this.t.nodes.get(id).deleted && this.inHome(id) && (this.stage.all || this.allowed.has(id)); }
+    unitOk(id) { return !this.rootIds.has(id) && this.t.nodes.has(id) && !this.t.nodes.get(id).deleted && this.inHome(id) && (this.stage.all || this.allowed.has(id)); }
     inHome(id) { return this.homeRoot === null || this.rootOf.get(id) === this.homeRoot; }
 
     // ── 후보 생성 ────────────────────────────────────────────
@@ -257,10 +263,11 @@
       const t = this.t, n = this.node, p = this.parent;
       n.dx = dx; n.level = lv; t._placeGeom(n, p);
       for (const b of t.solid) if (b !== n && t._boxesOverlap(n, b)) return true;
+      if (t.fixedBoxes.length && t.fixedConflictsFor(n).length) return true;   // 씨앗과 겹치는 후보만 버린다 (탐색은 계속)
       t._sampleBranch(n);
       for (const b of t.solid) {
         if (b === n) continue;
-        if (b.id !== n.parentId && t._branchHits(n, b)) return true;
+        if (b.id !== n.parentId && !b.fixed && t._branchHits(n, b)) return true;
         if (b.samples && b.parentId !== n.id && t._branchHits(b, n)) return true;
       }
       return false;
@@ -373,7 +380,7 @@
       cx /= k; cy /= k;
       const need = cfs[0].type === 'box' ? Math.ceil(cfs[0].need) : 64;
       const exclude = new Set();                                    // 직접 충돌한 unit, 그 서브트리, 조상은 제외 (그건 일반 repair 의 몫)
-      for (const id of P) { for (const x of this.sub.get(id)) exclude.add(x); let a = t.nodes.get(id); while (a.parentId) { a = t.nodes.get(a.parentId); exclude.add(a.id); } }
+      for (const id of P) { if (!t.nodes.has(id)) continue; for (const x of this.sub.get(id)) exclude.add(x); let a = t.nodes.get(id); while (a.parentId) { a = t.nodes.get(a.parentId); exclude.add(a.id); } }
       const slot = this.cfg.NODE_WIDTH + this.cfg.BOX_CLEARANCE;
       const units = t.solid.filter((q) => !exclude.has(q.id) && !this.rootIds.has(q.id) && this.inHome(q.id) && Math.abs(q.x - cx) <= 1.6 * slot && Math.abs(q.y - cy) <= 160)
         .sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy) || a.seq - b.seq).slice(0, pc.units);
@@ -464,7 +471,7 @@
     verify(state) {
       const t = this.t;
       this.apply(state.delta);
-      if (t.findConflicts().length) return false;
+      if (t.findConflicts().length || this.seedConflicts().length) return false;
       if (t.findStructuralViolations().length) return false;
       for (const [id, pos] of this.rootPos) { const r = t.nodes.get(id); if (r.x !== pos[0] || r.y !== pos[1]) return false; }
       return true;

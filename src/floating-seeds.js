@@ -3,7 +3,9 @@
  * (새 root / TREE node 아님 — TREE JSON · DB · localStorage · solver 와 무관, 저장하지 않는다).
  *  - world 좌표(data x, data y(위쪽 +))를 쓴다. x 를 chunk(폭 CHUNK_WIDTH) 로 나눠 보이는 chunk + buffer 의 후보만 만들고, 그중 식물마다 정확히 PER_KIND 개만 보여 준다.
  *  - 위치 / 크기 / 회전 / 어느 SEED 인지는 (chunk, slot) 의 deterministic random 으로만 정해진다 → 다시 그려도, 새로고침해도 같다.
- *  - 씨앗이 TREE 를 피한다: 문장 box / 가지 근처와 겹치는 후보는 버리고 다음 후보를 시도, 모두 실패하면 그 씨앗은 생략한다 (TREE 는 절대 밀리지 않는다).
+ *  - 씨앗은 문장 text box 와만 겹치지 않는다 (가지와는 겹쳐도 된다). 겹치는 후보는 버리고 다음 후보를 시도, 모두 실패하면 그 씨앗은 생략한다 (TREE 는 절대 밀리지 않는다).
+ *    첫 후보는 (chunk, 종류) 만으로 정해지므로 TREE 가 자라도, 새 문장 box 와 직접 겹치는 씨앗만 다른 후보로 옮겨 간다.
+ *  - 크기 = SEED_ICON_SIZE (가로선 아래 씨앗과 같음). 높이(y)는 종류마다 다른 띠를 써서 위 / 중간 / 아래에 고르게 흩어진다.
  * 이 파일은 순수 계산만 한다 (DOM 없음). 그리는 쪽은 src/app.js.
  */
 (function (root, factory) {
@@ -39,32 +41,33 @@
   function slotsOf(chunk, cfg, seedIds) {
     const W = cfg.FLOATING_SEED_CHUNK_WIDTH, K = seedIds.length;
     const order = seedIds.map((id, ki) => ki).sort((a, b) => hash32(chunk, a, 13) - hash32(chunk, b, 13) || a - b), band = new Map(order.map((ki, rank) => [ki, rank]));
+    const yorder = seedIds.map((id, ki) => ki).sort((a, b) => hash32(chunk, a, 17) - hash32(chunk, b, 17) || a - b), ybands = new Map(yorder.map((ki, rank) => [ki, rank]));
     return seedIds.map((seedId, ki) => {
       const r = mulberry32(hash32(chunk, ki, 7)), lerp = (a, b) => a + (b - a) * r();
-      const size = lerp(cfg.FLOATING_SEED_MIN_SIZE, cfg.FLOATING_SEED_MAX_SIZE), rot = lerp(cfg.FLOATING_SEED_MIN_ROTATION, cfg.FLOATING_SEED_MAX_ROTATION);
-      const candidates = [{ x: chunk * W + ((band.get(ki) + 0.15 + 0.7 * r()) / K) * W, y: lerp(cfg.FLOATING_SEED_MIN_Y, cfg.FLOATING_SEED_MAX_Y) }];
-      for (let k = 1; k < cfg.FLOATING_SEED_MAX_PLACEMENT_ATTEMPTS; k++) candidates.push({ x: chunk * W + r() * W, y: lerp(cfg.FLOATING_SEED_MIN_Y, cfg.FLOATING_SEED_MAX_Y) });   // 후보 개수는 항상 같다 (호출 순서 고정)
+      const size = cfg.SEED_ICON_SIZE, rot = lerp(cfg.FLOATING_SEED_MIN_ROTATION, cfg.FLOATING_SEED_MAX_ROTATION), y0 = cfg.FLOATING_SEED_MIN_Y, yH = cfg.FLOATING_SEED_MAX_Y - y0;
+      const candidates = [{ x: chunk * W + ((band.get(ki) + 0.15 + 0.7 * r()) / K) * W, y: y0 + ((ybands.get(ki) + 0.1 + 0.8 * r()) / K) * yH }];   // 첫 후보: x 띠와 y 띠를 서로 다르게 섞어 위쪽으로 쏠리지 않는다
+      for (let k = 1; k < cfg.FLOATING_SEED_MAX_PLACEMENT_ATTEMPTS; k++) candidates.push({ x: chunk * W + r() * W, y: lerp(y0, y0 + yH) });   // 후보 개수는 항상 같다 (호출 순서 고정)
       return { key: chunk + ':' + ki, seedId, size, rot, candidates };
     });
   }
 
-  /** TREE 의 장애물: 문장 box (SEED 문장 포함) + 부모→자식 가지(직선 근사 표본점). order = tree.order (node: x(가운데), y(바닥), w, h, parentId, deleted) */
-  function buildObstacles(order, byId) {
-    const rects = [], pts = [];
-    for (const n of order) {
-      if (n.deleted) continue;
-      rects.push([n.x - n.w / 2, n.y, n.x + n.w / 2, n.y + n.h]);
-      const p = n.parentId && byId.get(n.parentId);
-      if (p) { const sx = p.x, sy = p.y + p.h, N = 10; for (let i = 0; i <= N; i++) pts.push([sx + (n.x - sx) * (i / N), sy + (n.y - sy) * (i / N)]); }
-    }
-    return { rects, pts };
+  /** TREE 의 장애물: 문장 text box 만 (intro 포함, 크기 0 인 SEED root / 삭제된 문장 제외). 가지는 장애물이 아니다 — 씨앗은 가지 사이에 떠 있어도 된다. order = tree.order (node: x(가운데), y(바닥), w, h, deleted) */
+  function buildObstacles(order) {
+    const rects = [];
+    for (const n of order) if (!n.deleted && n.w > 0 && n.h > 0) rects.push([n.x - n.w / 2, n.y, n.x + n.w / 2, n.y + n.h]);
+    return { rects };
   }
 
-  /** 씨앗 box(회전 포함 보수적으로 정사각 반경) 가 장애물과 겹치는가 */
-  function collides(x, y, w, h, obstacles, clearance) {
-    const r = Math.hypot(w, h) / 2 + clearance, x0 = x - r, x1 = x + r, y0 = y - r, y1 = y + r;
+  /** 회전한 씨앗(w x h, rot 도) 의 axis-aligned 반폭 / 반높이 */
+  function halfExtents(w, h, rot) {
+    const a = ((rot || 0) * Math.PI) / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+    return [(w * c + h * s) / 2, (w * s + h * c) / 2];
+  }
+
+  /** 씨앗(중심 x, y, 크기 w x h, 회전 rot) 이 문장 text box 와 겹치는가 (clearance 만큼 여유) */
+  function collides(x, y, w, h, obstacles, clearance, rot) {
+    const [hx, hy] = halfExtents(w, h, rot), x0 = x - hx - clearance, x1 = x + hx + clearance, y0 = y - hy - clearance, y1 = y + hy + clearance;
     for (const b of obstacles.rects) if (b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0) return true;
-    for (const p of obstacles.pts) if (p[0] > x0 && p[0] < x1 && p[1] > y0 && p[1] < y1) return true;
     return false;
   }
 
@@ -77,7 +80,7 @@
     const placed = [];
     for (const s of slotsOf(chunk, cfg, seedIds)) {
       const h = s.size, w = s.size * (aspectOf(s.seedId) || 1);
-      const c = s.candidates.find((p) => (!bounds || (p.x - w / 2 >= bounds.minX && p.x + w / 2 <= bounds.maxX)) && !collides(p.x, p.y, w, h, obstacles, cfg.FLOATING_SEED_CLEARANCE)
+      const c = s.candidates.find((p) => (!bounds || (p.x - w / 2 >= bounds.minX && p.x + w / 2 <= bounds.maxX)) && !collides(p.x, p.y, w, h, obstacles, cfg.FLOATING_SEED_CLEARANCE, s.rot)
         && !placed.some((o) => Math.hypot(o.x - p.x, o.y - p.y) < (Math.hypot(w, h) + Math.hypot(o.w, o.h)) / 2));   // 서로도 겹치지 않게
       if (c) placed.push({ key: s.key, seedId: s.seedId, x: c.x, y: c.y, w, h, rot: s.rot });
     }
@@ -95,5 +98,5 @@
     return out;
   }
 
-  return { hash32, mulberry32, visibleChunks, slotsOf, buildObstacles, collides, placeChunk, pickNearest };
+  return { hash32, mulberry32, visibleChunks, slotsOf, buildObstacles, collides, halfExtents, placeChunk, pickNearest };
 });

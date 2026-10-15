@@ -42,7 +42,7 @@
       const r = rows.find((x) => x.id === Seeds.introId(s.id));
       const btn = el('button', { type: 'button', class: 'i-edit' }, r && r.text ? '수정' : '작성');
       btn.disabled = !r || r.deleted || !canWrite;
-      if (r) btn.addEventListener('click', () => openDialog('edit', r));
+      if (r) btn.addEventListener('click', () => openDialog(r));
       ul.append(el('li', {}, el('strong', {}, s.name + ' — 첫 문장'), ' ', el('span', { class: 'text' }, r ? (r.text || '(아직 작성되지 않음)') : '(node 없음)'), ' ', btn));
     }
   }
@@ -53,19 +53,18 @@
     const body = $('#s-body');
     body.textContent = '';
     for (const r of list) {
-      const btn = el('button', { type: 'button' }, '삭제'), editBtn = el('button', { type: 'button', class: 'a-edit' }, '수정'), addBtn = el('button', { type: 'button', class: 'a-add' }, '새 문장 추가');
+      const btn = el('button', { type: 'button' }, '삭제'), editBtn = el('button', { type: 'button', class: 'a-edit' }, '수정');
       if (r.intro) btn.disabled = true;   // 첫 문장은 삭제 불가 (수정만)
-      if (!r.text.trim()) addBtn.disabled = true;   // 비어 있는 첫 문장 아래에는 먼저 문장을 작성해야 한다
-      if (r.deleted || !canWrite) { btn.disabled = true; editBtn.disabled = true; addBtn.disabled = true; }
+      if (r.deleted || !canWrite) { btn.disabled = true; editBtn.disabled = true; }
       btn.addEventListener('click', () => onDelete(r));
-      editBtn.addEventListener('click', () => openDialog('edit', r));
-      addBtn.addEventListener('click', () => openDialog('add', r));
+      editBtn.addEventListener('click', () => openDialog(r));
       body.append(el('tr', { class: r.deleted ? 'deleted' : '' },
         el('td', {}, String(r.seq)), el('td', {}, r.id), el('td', {}, r.seedName), el('td', { class: 'text' }, r.text),
-        el('td', {}, r.displayName || '—'), el('td', {}, r.deleted ? el('span', { class: 'badge' }, 'deleted') : 'active'), el('td', { class: 'actions-cell' }, editBtn, addBtn, btn)));
+        el('td', {}, r.displayName || '—'), el('td', {}, r.deleted ? el('span', { class: 'badge' }, 'deleted') : 'active'), el('td', { class: 'actions-cell' }, editBtn, btn)));
     }
     $('#s-empty').hidden = list.length > 0;
     $('#s-count').textContent = list.length + '개 표시';
+    $('#s-total').textContent = '(' + rows.filter((r) => !r.deleted).length + ')';   // 접혀 있어도 최신 개수
   }
 
   async function onDelete(r) {
@@ -85,14 +84,14 @@
     return st;
   }
 
-  // ── 수정 / 새 문장 추가 dialog (admin 전용; participant 화면에는 없다) ──
-  const dlg = $('#a-dialog'); let dlgMode = null, dlgRow = null, dlgBusy = false;
-  function openDialog(mode, r) {
+  // ── 문장 수정 dialog (admin 전용; 새 문장 작성은 메인 화면(/)의 참여자 팝업을 쓴다) ──
+  const dlg = $('#a-dialog'); let dlgRow = null, dlgBusy = false;
+  function openDialog(r) {
     if (!tree) return;
-    dlgMode = mode; dlgRow = r;
-    $('#a-title').textContent = mode === 'edit' ? '문장 수정' : '새 문장 추가';
-    $('#a-ctx').textContent = mode === 'edit' ? r.id : '선택한 문장 (' + r.id + '): ' + r.text;
-    $('#a-text').value = mode === 'edit' ? r.text : ''; $('#a-name').value = mode === 'edit' ? r.displayName : '';
+    dlgRow = r;
+    $('#a-title').textContent = '문장 수정';
+    $('#a-ctx').textContent = r.id;
+    $('#a-text').value = r.text; $('#a-name').value = r.displayName;
     $('#a-error').hidden = true; dlg.showModal(); $('#a-text').focus();
   }
   $('#a-cancel').addEventListener('click', () => dlg.close());
@@ -101,13 +100,35 @@
     try {
       const v = { text: $('#a-text').value, name: $('#a-name').value };
       const before = tree.toJSON();
-      const res = dlgMode === 'edit' ? D.editSentence(tree, dlgRow.id, v) : D.addSentence(tree, dlgRow.id, v);   // 실패하면 tree 는 변경되지 않는다
+      const res = D.editSentence(tree, dlgRow.id, v);   // 실패하면 tree 는 변경되지 않는다
       if (!res.ok) { $('#a-error').hidden = false; $('#a-error').textContent = D.EDIT_MESSAGES[res.reason] || '저장할 수 없습니다.'; return; }
       const st = await saveTree(before);
       if (st === 'saved') { dlg.close(); return; }
       $('#a-error').hidden = false; $('#a-error').textContent = st === 'conflict' ? D.DELETE_MESSAGES.conflict : D.EDIT_MESSAGES[st === 'unauthorized' || st === 'forbidden' ? st : 'save-failed'];
     } finally { dlgBusy = false; }
   });
+
+  // ── 식물 설명 (drawer): 식물(seedId)마다 textarea + 개별 저장 → PUT /api/seed-descriptions/<seedId> (admin token). TREE 와 무관한 별도 metadata ──
+  const SD = window.PlantTreeSeedDescriptions, dsBoxes = new Map();
+  function renderDescriptions(values) {
+    const list = $('#ds-list'); list.textContent = '';
+    for (const s of Seeds.SEEDS) {
+      const ta = el('textarea', { rows: '8', 'data-seed': s.id, 'aria-label': s.name + ' 설명' }), msg = el('span', { class: 'meta' }), btn = el('button', { type: 'button' }, '저장');
+      ta.value = values[s.id] || ''; dsBoxes.set(s.id, ta);
+      btn.addEventListener('click', async () => {
+        btn.disabled = true; msg.textContent = '저장 중…';
+        try {
+          const r = await SD.save(s.id, ta.value, { token: window.PlantTreeAuth.getToken('admin') });
+          msg.textContent = r.ok ? '저장했습니다.' : r.status === 401 || r.status === 403 ? D.EDIT_MESSAGES[r.status === 401 ? 'unauthorized' : 'forbidden'] : '저장하지 못했습니다 (HTTP ' + r.status + ').';
+        } catch (e) { msg.textContent = '저장하지 못했습니다 (서버에 연결할 수 없습니다).'; }
+        btn.disabled = !canWrite;
+      });
+      btn.disabled = !canWrite;
+      list.append(el('div', { class: 'ds-item' }, el('label', {}, el('strong', {}, s.name)), ta, el('div', {}, btn, ' ', msg)));
+    }
+  }
+  renderDescriptions({});
+  SD.load().then(renderDescriptions, () => { $('#ds-list').prepend(el('p', { class: 'empty' }, '저장된 설명을 불러오지 못했습니다 (server.py 로 실행 중인지 확인).')); });
 
   // ── archive PNG: <img src> 는 Authorization header 를 붙일 수 없다 → 인증 fetch → blob → object URL. 화면에 보일 때 한 장씩 불러오고, 다시 그리거나 페이지를 떠날 때 revoke 한다 ──
   const objectUrls = new Set();
@@ -151,6 +172,7 @@
     }
     $('#p-empty').hidden = printsFailed || list.length > 0;
     $('#p-count').textContent = list.length + '개';
+    $('#p-total').textContent = printsFailed ? '' : '(' + prints.length + ')';
   }
 
   // ── TREE 백업 / 복원 (서버: POST /api/backup, /api/restore). 출력 기록(exports/prints)과는 별개 ──
@@ -207,7 +229,7 @@
       : '';
     $('#auth-status').textContent = msg;
     for (const b of document.querySelectorAll('#b-backup, #b-restore')) b.disabled = !canWrite;
-    renderSentences();   // 행의 [수정] [새 문장 추가] [삭제] 도 권한에 맞춰 다시 그린다
+    renderSentences();   // 행의 [수정] [삭제] 도 권한에 맞춰 다시 그린다
   }
   refreshAuth(); setInterval(refreshAuth, 15000);   // 게이트가 이미 확인했다 — 여기서는 상태 문구를 채우고, 이후 권한을 잃으면 게이트로 돌린다
 

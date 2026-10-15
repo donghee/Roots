@@ -20,7 +20,7 @@
   const SEEDS = [
     {
       id: 'seed-paulownia',
-      name: '갯오동나무',
+      name: '갯오동나무 (가칭)',
       image: './assets/plants/paulownia.png', description: PLACEHOLDER_DESCRIPTION,
       seedSvg: './assets/seeds/paulownia.svg',
     },

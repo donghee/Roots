@@ -19,12 +19,12 @@
    * @returns { ox, width, height, state, dx, dy }  dx/dy = 이전 대비 ox/height 증가량 (스크롤 보정량)
    */
   function computeFrame(prev, bounds, o) {
-    const { viewW, M, below, seedX, scrollLeft = 0 } = o;
+    const { viewW, M, below, seedX, scrollLeft = 0 } = o, Mb = o.Mb == null ? M : o.Mb;   // Mb: 아래쪽 여백 (기본 M)
     // ox 는 정수로 올린다: scrollLeft 는 정수라서 소수 dx 를 보정하면 1px 미만 어긋남이 누적된다
     const ox = Math.ceil(prev ? Math.max(prev.ox, M - bounds.minX) : Math.max(M - bounds.minX, viewW / 2 - seedX));
     const dx = prev ? ox - prev.ox : 0;
     const need = prev ? Math.max(prev.need + dx, ox + bounds.maxX + M) : ox + bounds.maxX + M;   // 콘텐츠에 필요한 폭 (화면 폭과 무관, 줄지 않음)
-    const hNeed = Math.ceil(bounds.maxY + 2 * M + below);
+    const hNeed = Math.ceil(bounds.maxY + M + Mb + below);
     const height = prev ? Math.max(prev.height, hNeed) : hNeed;
     const width = Math.max(Math.ceil(need), viewW, dx > 0 ? Math.ceil(scrollLeft + dx + viewW) : 0);   // 보정된 scrollLeft + 화면 폭 만큼은 항상 있어야 브라우저가 clamp 하지 않는다
     return { ox, width, height, state: { ox, need, height }, dx, dy: prev ? height - prev.height : 0 };

@@ -35,7 +35,7 @@ function captureForest() {
 
 test('config: 기본 time budget 과 UI 문구가 config 에 있다', () => {
   assert.strictEqual(CFG.INSERTION_TIME_BUDGET_MS, 2500);
-  assert.deepStrictEqual(CFG.UI_TEXT.NO_SPACE, ['공간이 없습니다.', '다른 문장을 선택해 주세요.']);
+  assert.deepStrictEqual(CFG.UI_TEXT.NO_SPACE, ['새로운 가지가 자랄 자리가 없습니다.', '다른 문장에서 이어가 주세요.']);
 });
 
 test('A. 일반 insertion: budget 을 켜도(기본) 꺼도(0) 결과가 같다', () => {
@@ -80,7 +80,7 @@ test('D/E. 실패 popup 표시 / ESC·확인으로 닫기', () => {
   assert.strictEqual(n.isOpen(), false);
   n.show(CFG.UI_TEXT.NO_SPACE);
   assert.strictEqual(n.isOpen(), true); assert.strictEqual(els.root.hidden, false);
-  assert.strictEqual(els.message.textContent, '공간이 없습니다.\n다른 문장을 선택해 주세요.'); assert.strictEqual(els.ok.textContent, '확인');
+  assert.strictEqual(els.message.textContent, '새로운 가지가 자랄 자리가 없습니다.\n다른 문장에서 이어가 주세요.'); assert.strictEqual(els.ok.textContent, '확인');
   els.ok.handlers.click(); assert.strictEqual(n.isOpen(), false); assert.strictEqual(els.root.hidden, true);
   n.show('x'); n.close(); assert.strictEqual(n.isOpen(), false);   // ESC 는 app 이 close() 를 호출한다
 });

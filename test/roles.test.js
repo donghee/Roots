@@ -30,9 +30,9 @@ test('participant 저장 = 선택 node 의 child 생성 (PlantTree.addChild)', (
   assert.ok(!r.unresolved); assert.strictEqual(t.nodes.get(r.node.id).parentId, sel.id);
 });
 
-test('admin: 수정 / 새 문장 추가 / 삭제 버튼이 있고 순서는 [수정][새 문장 추가][삭제], 문장 dialog 존재', () => {
+test('admin: 수정 / 삭제 버튼만 있고 순서는 [수정][삭제] (새 문장 추가 없음), 문장 수정 dialog 존재', () => {
   const js = read('src/admin.js'), html = read('admin.html');
-  assert.ok(/el\('td', \{ class: 'actions-cell' \}, editBtn, addBtn, btn\)/.test(js));
+  assert.ok(/el\('td', \{ class: 'actions-cell' \}, editBtn, btn\)/.test(js)); assert.ok(!/새 문장 추가|addBtn|a-add|addSentence/.test(js + html + read('src/admin-data.js')), 'admin 새 문장 추가 UI / JS 제거');
   assert.ok(html.includes('id="a-dialog"') && html.includes('id="a-text"') && html.includes('id="a-name"'));
 });
 
@@ -48,18 +48,10 @@ test('admin 수정: text / displayName 변경 (기존 frozen edit 재사용) / S
   assert.strictEqual(r.ok, false); assert.strictEqual(JSON.stringify(t.toJSON()), before);
 });
 
-test('admin 새 문장 추가: parent = 선택 node, 좌표는 solver/layout 이 계산(충돌 없음), 실패 시 TREE 그대로', () => {
-  const t = mk(), sel = leaf(t), before = t.nodes.size;
-  const r = A.addSentence(t, sel.id, { text: '관리자가 더한 문장', name: '관' });
-  assert.ok(r.ok); const n = t.nodes.get(r.nodeId);
-  assert.strictEqual(n.parentId, sel.id); assert.strictEqual(n.name, '관'); assert.strictEqual(t.nodes.size, before + 1);
-  assert.ok(Number.isFinite(n.dx) && Number.isFinite(n.level)); assert.strictEqual(t.findConflicts().length, 0);
-  // participant 와 같은 addChild 결과: 같은 입력을 직접 addChild 한 TREE 와 배치가 같다
-  const t2 = mk(), s2 = leaf(t2), r2 = t2.addChild(s2.id, { text: '관리자가 더한 문장', name: '관' });
-  assert.deepStrictEqual([t2.nodes.get(r2.node.id).dx, t2.nodes.get(r2.node.id).level], [n.dx, n.level]);
-  assert.strictEqual(A.addSentence(t, 'nope', { text: 'x' }).reason, 'not-found');
-  assert.strictEqual(A.addSentence(t, sel.id, { text: '' }).reason, 'empty');
-  A.deleteSentence(t, r.nodeId); assert.strictEqual(A.addSentence(t, r.nodeId, { text: 'x' }).reason, 'deleted');
+test('admin 새 문장 추가 기능 제거: addSentence / 전용 메시지 없음, 수정 / 삭제 helper 와 공유 메시지는 유지', () => {
+  assert.strictEqual(A.addSentence, undefined); assert.ok(!('no-space' in A.EDIT_MESSAGES) && !('timeout' in A.EDIT_MESSAGES));
+  for (const k of ['seed', 'deleted', 'empty', 'not-found', 'height-changed', 'collision', 'save-failed', 'unauthorized', 'forbidden']) assert.ok(A.EDIT_MESSAGES[k], k);
+  assert.strictEqual(typeof A.editSentence, 'function'); assert.strictEqual(typeof A.deleteSentence, 'function');
 });
 
 test('서버: admin 수정/추가 → version 증가, stale 은 409 (participant 는 polling 의 c.version > repo.version 으로 감지)', async () => {
@@ -74,7 +66,7 @@ test('서버: admin 수정/추가 → version 증가, stale 은 409 (participant
     const loaded = await adm.load(); const t = A.treeFromJSON(loaded.tree, '');
     const n = leaf(t);
     assert.ok(A.editSentence(t, n.id, { text: '수정됨', name: '' }).ok); assert.strictEqual(await adm.save(t.toJSON()), 'saved');   // version 2
-    assert.ok(A.addSentence(t, n.id, { text: '자식', name: '' }).ok); assert.strictEqual(await adm.save(t.toJSON()), 'saved');       // version 3
+    assert.ok(!t.addChild(n.id, { text: '자식', name: '' }).unresolved); assert.strictEqual(await adm.save(t.toJSON()), 'saved');       // version 3
     const g = await (await f('/api/tree')).json(); assert.strictEqual(g.version, 3);
     assert.ok(g.version > part.version, 'participant 는 version 이 뒤처져 있음을 polling 으로 감지');
     assert.strictEqual(await part.save(mk().toJSON()), 'conflict');                           // 오래된 participant 는 서버를 덮어쓰지 못한다

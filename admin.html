@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>관리자 — 침입의 글쓰기</title>
 <link rel="stylesheet" href="src/admin.css">
+<link rel="stylesheet" href="src/popup.css">
 </head>
 <body>
 <!-- 관리자 UI 는 admin role 이 서버에서 확인된 뒤에만 아래 template 으로 mount 한다 (그 전에는 UI 도 데이터 fetch 도 Layout Lab iframe 도 없다).
@@ -35,8 +36,17 @@
   <ul id="i-list"></ul>
 </section>
 
+<section id="descs" aria-label="식물 설명 관리">
+<details class="fold" id="d-descs">
+  <summary><h2>식물 설명 관리</h2></summary>
+  <p class="meta">식물 drawer 에 표시되는 설명입니다 (plain text · 줄바꿈 유지). 식물마다 따로 저장하며, 비워서 저장하면 drawer 의 설명 영역이 숨겨집니다.</p>
+  <div id="ds-list"></div>
+</details>
+</section>
+
 <section id="sentences" aria-label="문장 관리">
-  <h2>문장 관리</h2>
+<details class="fold" id="d-sentences">
+  <summary><h2>문장 관리 <span id="s-total" class="fold-count"></span></h2></summary>
   <div class="controls">
     <input id="s-query" type="search" placeholder="문장 / 이름 검색">
     <select id="s-tree" aria-label="TREE 필터"></select>
@@ -48,6 +58,7 @@
     <tbody id="s-body"></tbody>
   </table>
   <p id="s-empty" class="empty" hidden>표시할 문장이 없습니다.</p>
+</details>
 </section>
 
 <dialog id="a-dialog">
@@ -64,11 +75,13 @@
 </dialog>
 
 <section id="prints" aria-label="출력 기록">
-  <h2>출력 기록</h2>
+<details class="fold" id="d-prints">
+  <summary><h2>출력 기록 <span id="p-total" class="fold-count"></span></h2></summary>
   <div class="controls"><select id="p-tree" aria-label="SEED 필터"></select><span id="p-count"></span></div>
   <p id="p-error" class="empty" hidden></p>
   <p id="p-empty" class="empty" hidden>출력 기록이 없습니다.</p>
   <ul id="p-list"></ul>
+</details>
 </section>
 
 <section id="dev-tools-section" aria-label="개발 도구">

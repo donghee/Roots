@@ -7,7 +7,7 @@ const { createSeedDrawer } = require('../src/seed-drawer.js');
 
 let passed = 0;
 function test(name, fn) { try { fn(); passed++; console.log('  ok  ' + name); } catch (e) { console.log('FAIL  ' + name + '\n      ' + (e.stack || e).split('\n').slice(0, 6).join('\n      ')); process.exitCode = 1; } }
-const IDS = Seeds.SEEDS.map((s) => s.id), NAMES = ['갯오동나무', '환삼덩굴', '돼지풀', '양미역취', '털물참새피'];
+const IDS = Seeds.SEEDS.map((s) => s.id), NAMES = ['갯오동나무 (가칭)', '환삼덩굴', '돼지풀', '양미역취', '털물참새피'];
 const SENTENCES = Seeds.SEEDS.map((s) => s.name);   // intro 없이 만든 SEED root 는 name 을 text 로 쓴다
 const mk = (mode, config) => new PlantTree({ nodeMode: mode || 'measured', seeds: Seeds.SEEDS, config });
 const xy = (t, filter) => JSON.stringify([...t.nodes.values()].filter((n) => !filter || filter(n)).sort((a, b) => a.seq - b.seq).map((n) => [n.id, n.x, n.y, n.dx, n.level]));
@@ -124,12 +124,12 @@ function fakeEls() {
 test('L/M/N. SEED click → drawer open, 다른 SEED click → 내용 교체, close → close', () => {
   const els = fakeEls(); const toggles = []; const d = createSeedDrawer({ seeds: Seeds.byId, els, onToggle: (o) => toggles.push(o) });
   assert.strictEqual(d.isOpen(), false);
-  assert.ok(d.open('seed-paulownia')); assert.strictEqual(d.isOpen(), true); assert.strictEqual(els.root.hidden, false); assert.strictEqual(els.title.textContent, '갯오동나무'); assert.strictEqual(els.root.dataset.open, 'true');
+  assert.ok(d.open('seed-paulownia')); assert.strictEqual(d.isOpen(), true); assert.strictEqual(els.root.hidden, false); assert.strictEqual(els.title.textContent, '갯오동나무\n(가칭)'); assert.strictEqual(els.root.dataset.open, 'true');
   assert.strictEqual(els.description.textContent, Seeds.PLACEHOLDER_DESCRIPTION); assert.strictEqual(els.image.hidden, false); assert.strictEqual(els.image.src, Seeds.byId['seed-paulownia'].image); assert.strictEqual(els.imagePlaceholder.hidden, true);   // 이미지 있음 → placeholder 숨김
   assert.ok(d.open('seed-solidago')); assert.strictEqual(els.title.textContent, '양미역취'); assert.strictEqual(d.current(), 'seed-solidago'); assert.strictEqual(els.root.dataset.seed, 'seed-solidago'); assert.strictEqual(els.root.hidden, false);
   els.close.handlers.click(); assert.strictEqual(d.isOpen(), false); assert.strictEqual(els.root.hidden, true); assert.strictEqual(els.root.dataset.open, 'false');
   assert.strictEqual(d.open('없는-seed'), false); assert.strictEqual(d.isOpen(), false);
-  for (const s of Seeds.SEEDS) { d.open(s.id); assert.strictEqual(els.title.textContent, s.name); }
+  for (const s of Seeds.SEEDS) { d.open(s.id); assert.strictEqual(els.title.textContent, s.name.replace(' (', '\n(')); }   // 괄호 가칭만 두 줄
 });
 test('O. drawer open/close 는 TREE world 좌표와 저장 JSON 을 바꾸지 않는다', () => {
   const t = mk('measured'); grow(t, 40, 3); const els = fakeEls(); const d = createSeedDrawer({ seeds: Seeds.byId, els });

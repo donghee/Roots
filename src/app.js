@@ -18,6 +18,7 @@
 
   // ── 타이포그래피: config.js 가 유일한 원본. 측정(canvas)과 렌더링(SVG)이 같은 값을 쓴다 ──
   document.documentElement.style.setProperty('--font', CFG.FONT_FAMILY);
+  if (!new URLSearchParams(location.search).has('lab')) { $('#logo').style.top = CFG.LOGO_TOP + 'px'; $('#logo').style.fontSize = CFG.LOGO_FONT_SIZE + 'px'; }   // 메인 화면만 (Layout Lab 은 CSS 기본값)
   $('#logo').textContent = CFG.HEADER_TITLE;   // 화면 상단 타이틀 (출력물 제목 SITE_TITLE 과는 별개 값)
   svg.style.fontFamily = NODE_FONT_FAMILY;   // 문장 node 글꼴 (UI/로고는 --font)
   svg.style.fontSize = CFG.FONT_SIZE + 'px';
@@ -53,6 +54,9 @@
   const isDefaultVariant = NODE_MODE === 'measured' && SOLVER === CFG.INSERT_SOLVER && NODE_FONT === CFG.NODE_FONT;
   const repo = window.PlantTreeRepository.createRepository({ storage: localStorage, storageKey: STORAGE_KEY, serverEnabled: isDefaultVariant, strictOffline: true, getToken: () => Auth.getToken(authRole) });   // strictOffline: 서버가 확인한 TREE 만 localStorage(cache)에 쓴다
   let booted = false, conflictPending = false;
+  // ── 화면 표시 배율 (visual only): #world 에 CSS zoom 을 건다. world(data) 좌표 / layout / 저장 데이터는 그대로이고, 화면 폭 / 스크롤 위치만 world 단위(viewScale 로 나눔)로 환산해 쓴다. Layout Lab 은 1 ──
+  const viewScale = labMode ? 1 : CFG.VIEW_SCALE;
+  $('#world').style.zoom = viewScale;
   const parseTree = (json) => { try { if (!json) return null; const t = PlantTree.fromJSON(json, { measure, nodeMode: NODE_MODE, solver: SOLVER }); return t; } catch (e) { return null; } };
   function save() {   // → Promise<'saved'|'conflict'|'offline'|'local'> (booted 전이면 undefined)
     if (!booted) return undefined;
@@ -206,15 +210,15 @@
 
   function draw(withPanel) {
     if (!anim) tree.recompute();
-    const M = CFG.CANVAS_MARGIN, dbg = dev.dbg;
+    const M = CFG.CANVAS_MARGIN, Mb = labMode ? CFG.CANVAS_BOTTOM_MARGIN_LAB : CFG.CANVAS_BOTTOM_MARGIN, dbg = dev.dbg;
     const b = tree.bounds();
     const geo = seedGeom(tree.nodes.get(tree.roots[0]));
     const below = Math.max(0, -geo.iconBottom) + 8;      // data y=0 아래(가로선 / SEED 아이콘 영역)에 필요한 여백
     // camera: bounds 중심 recenter 없음. ox/width/height 는 필요할 때만 늘어난다 (src/viewport.js). 가로선 폭 = max(콘텐츠 폭, 화면 폭)
-    const fr = Viewport.computeFrame(frameState, b, { viewW: viewport.clientWidth, M, below, seedX: meanRootX(), scrollLeft: viewport.scrollLeft });   // seedX 는 첫 framing(최초/초기화/불러오기)에서만 쓰인다: 모든 SEED 의 평균 x
+    const fr = Viewport.computeFrame(frameState, b, { viewW: viewport.clientWidth / viewScale, M, Mb, below, seedX: meanRootX(), scrollLeft: viewport.scrollLeft / viewScale });   // seedX 는 첫 framing(최초/초기화/불러오기)에서만 쓰인다: 모든 SEED 의 평균 x
     frameState = fr.state;
     const { ox, width, height } = fr;
-    const X = (x) => x + ox, Y = (y) => height - M - below - y;    // data x → screen x, data y(up) → screen y(down)
+    const X = (x) => x + ox, Y = (y) => height - Mb - below - y;    // data x → screen x, data y(up) → screen y(down)
 
     // 맨 뒤: 기준선 → trunk/branch → SEED → 문장 text (그리는 순서 = z-order)
     const gy = Y(geo.ground);
@@ -276,12 +280,12 @@
     svg.setAttribute('width', width); svg.setAttribute('height', height);
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.innerHTML = out;
-    floatState = { ox, width, height, X, Y, gy, obstacles: anim ? null : Floating.buildObstacles(tree.order, tree.nodes) };
+    floatState = { ox, width, height, X, Y, gy, ready: !anim };
 
     // 트리가 커져도 보던 위치(아래/SEED 기준)가 흔들리지 않도록 스크롤 보정
     if (prevCanvas) {   // 왼쪽/위쪽 확장 때문에 ox/height 가 늘어난 만큼만 보정 → screenX = worldX + ox - scrollLeft 불변
-      viewport.scrollLeft += fr.dx;
-      viewport.scrollTop += fr.dy;
+      viewport.scrollLeft += fr.dx * viewScale;
+      viewport.scrollTop += fr.dy * viewScale;
     }
     prevCanvas = { ox, height, X, Y, frame: fr };
     if (withPanel) renderPanel(width, height);
@@ -292,16 +296,17 @@
   //  world(data) 좌표로 chunk 단위 생성: 보이는 chunk + buffer 만 그리고, 화면에서 멀어진 chunk 의 element 는 다음 갱신 때 사라진다 (DOM 이 쌓이지 않는다).
   const Floating = window.PlantTreeFloatingSeeds, floatSvg = $('#floating-seeds'), floatOn = CFG.ENABLE_FLOATING_SEEDS && !labMode;
   let floatState = null, floatKey = '', floatCache = new Map();
+  const NO_TREE = { rects: [] };   // 씨앗 위치 계산에는 TREE 장애물을 쓰지 않는다 (문장이 씨앗을 피한다. 반대가 아니다)
   function updateFloating(force) {
-    if (!floatOn || !floatState || !floatState.obstacles) return;   // 성장 애니메이션 중에는 갱신하지 않는다 (끝나면 render → 다시 호출)
-    const { ox, width, height, X, Y, gy, obstacles } = floatState, ids = Seeds.SEEDS.filter((s) => seedArt[s.id]).map((s) => s.id);
+    if (!floatOn || !floatState || !floatState.ready) return;   // 성장 애니메이션 중에는 갱신하지 않는다 (끝나면 render → 다시 호출)
+    const { ox, width, height, X, Y, gy } = floatState, ids = Seeds.SEEDS.filter((s) => seedArt[s.id]).map((s) => s.id);
     if (!ids.length) { if (floatSvg.firstChild) floatSvg.textContent = ''; return; }
-    const vw = viewport.clientWidth, sl = viewport.scrollLeft, center = sl + vw / 2 - ox, half = vw / 2 + CFG.FLOATING_SEED_BUFFER_PX;
-    const floatH = Math.max(height, viewport.clientHeight), off = floatH - height;   // TREE 가 화면보다 낮으면 (world 는 아래 정렬) 위쪽 빈 화면까지 씨앗 layer 를 늘린다
+    const vw = viewport.clientWidth / viewScale, sl = viewport.scrollLeft / viewScale, center = sl + vw / 2 - ox, half = vw / 2 + CFG.FLOATING_SEED_BUFFER_PX;
+    const floatH = Math.max(height, viewport.clientHeight / viewScale), off = floatH - height;   // TREE 가 화면보다 낮으면 (world 는 아래 정렬) 위쪽 빈 화면까지 씨앗 layer 를 늘린다
     if (force) floatCache.clear();
     const chunks = Floating.visibleChunks(center - half, center + half, CFG), bounds = { minX: -ox, maxX: width - ox };   // world 밖으로는 놓지 않는다
     const all = [];
-    for (const c of chunks) { if (!floatCache.has(c)) floatCache.set(c, Floating.placeChunk(c, CFG, ids, (id) => seedArt[id].aspect, obstacles, bounds)); all.push(...floatCache.get(c)); }
+    for (const c of chunks) { if (!floatCache.has(c)) floatCache.set(c, Floating.placeChunk(c, CFG, ids, (id) => seedArt[id].aspect, NO_TREE)); all.push(...floatCache.get(c).filter((p) => p.x - p.w / 2 >= bounds.minX && p.x + p.w / 2 <= bounds.maxX)); }   // 위치는 TREE 와 무관하게 고정 (장애물 없음) — world 밖 씨앗은 옮기지 않고 거를 뿐이다
     for (const c of [...floatCache.keys()]) if (!chunks.includes(c)) floatCache.delete(c);   // 멀어진 chunk 는 버린다
     const picked = Floating.pickNearest(all, ids, center, CFG.FLOATING_SEED_PER_KIND), key = floatH + '|' + picked.map((p) => p.key).sort().join(',');
     if (!force && key === floatKey) return;
@@ -315,22 +320,25 @@
     }
     floatSvg.innerHTML = html;
   }
+  /** world 안의 모든 deterministic 씨앗 (화면에 보이는 것만이 아니다 — 스크롤하면 다른 씨앗이 보이므로, 새 문장이 어느 씨앗과도 겹치지 않아야 한다) */
+  function allSeedsInWorld() {
+    const { ox, width } = floatState, ids = Seeds.SEEDS.filter((s) => seedArt[s.id]).map((s) => s.id), out = [];
+    for (const c of Floating.visibleChunks(-ox, width - ox, Object.assign({}, CFG, { FLOATING_SEED_BUFFER_PX: 0 }))) out.push(...Floating.placeChunk(c, CFG, ids, (id) => seedArt[id].aspect, NO_TREE).filter((p) => p.x - p.w / 2 >= -ox && p.x + p.w / 2 <= width - ox));
+    return out;
+  }
+  /** 공중 씨앗 → solver 고정 장애물 [{x(가운데), y(바닥), w, h}] (회전한 bbox + CFG.FLOATING_SEED_OBSTACLE_MARGIN). solver 의 BOX_CLEARANCE 가 그 위에 더해진다 */
+  const seedObstacles = () => !floatOn || !floatState ? [] : allSeedsInWorld().map((p) => { const [hx, hy] = Floating.halfExtents(p.w, p.h, p.rot), m = CFG.FLOATING_SEED_OBSTACLE_MARGIN; return { x: p.x, y: p.y - hy - m, w: 2 * (hx + m), h: 2 * (hy + m) }; });
   viewport.addEventListener('scroll', () => updateFloating(false), { passive: true });
 
   function renderPanel(width, height) { if (dev.onDraw) dev.onDraw(width, height); }   // Layout Lab 의 진단 panel (일반 실행에서는 아무것도 하지 않는다)
 
   // ── 우상단 서버 indicator (placeholder) ───────────────────────────
-  // 지금은 정적인 선형 sun. 나중에 renderServerIndicator({ usage: 0..1 }) 처럼 값을 넘겨 모양/채움을 바꾼다. (서버 API 연결 없음)
+  // 지금은 정적인 sun SVG 파일(경로 CFG.SUN_SVG, 크기 CFG.SUN_SIZE). 나중에 renderServerIndicator({ usage: 0..1 }) 처럼 값을 넘겨 모양/채움을 바꾼다. (서버 API 연결 없음)
   function renderServerIndicator({ usage = null } = {}) {
-    const C = 20, r = 7, r0 = 11.5, r1 = 17, sw = CFG.SERVER_ICON_STROKE;
-    let rays = '';
-    for (let k = 0; k < 8; k++) {
-      const a = (Math.PI / 4) * k, c = Math.cos(a), s = Math.sin(a);
-      rays += `<line x1="${(C + r0 * c).toFixed(2)}" y1="${(C + r0 * s).toFixed(2)}" x2="${(C + r1 * c).toFixed(2)}" y2="${(C + r1 * s).toFixed(2)}"/>`;
-    }
-    const fill = usage == null ? 'none' : 'currentColor', fo = usage == null ? 0 : Math.max(0, Math.min(1, usage));   // usage 가 있으면 원을 그 비율만큼 채움 (예시)
-    $('#server-indicator').innerHTML = `<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round">` +
-      `<circle cx="${C}" cy="${C}" r="${r}" fill="${fill}" fill-opacity="${fo}"/>${rays}</svg>`;
+    document.documentElement.style.setProperty('--sun-w', CFG.SUN_SIZE + 'px');
+    $('#server-indicator').innerHTML = (labMode ? '' : '<div class="sun-core"></div>') + `<img src="${esc(CFG.SUN_SVG)}" alt="" draggable="false">`;   // 메인 화면: 중앙 원 모양의 가림막(테마 배경색)을 선 아래에 깐다
+    const core = $('#server-indicator .sun-core');
+    if (core) { const u = `url("${CFG.SUN_CORE_SVG}")`; core.style.webkitMaskImage = u; core.style.maskImage = u; }
     $('#server-indicator').dataset.usage = usage == null ? '' : String(usage);
   }
   renderServerIndicator({ usage: null });
@@ -341,13 +349,13 @@
   function scrollToSeed(seedId) {
     const s = tree.nodes.get(seedId || tree.roots[0]);
     if (!s || !prevCanvas) return;
-    viewport.scrollLeft = Viewport.scrollToCenter(prevCanvas.frame, s.x, viewport.clientWidth);
+    viewport.scrollLeft = Viewport.scrollToCenter(prevCanvas.frame, s.x, viewport.clientWidth / viewScale) * viewScale;
     viewport.scrollTop = viewport.scrollHeight;
   }
   /** 최초 로드 / 초기화 / 불러오기에서 한 번만: 모든 SEED 의 중심을 화면 중앙에 둔다 (이후 insertion/resize/drawer 에서는 호출하지 않는다) */
   function frameInitial() {
     if (!prevCanvas) return;
-    viewport.scrollLeft = Viewport.scrollToCenter(prevCanvas.frame, meanRootX(), viewport.clientWidth);
+    viewport.scrollLeft = Viewport.scrollToCenter(prevCanvas.frame, meanRootX(), viewport.clientWidth / viewScale) * viewScale;
     viewport.scrollTop = viewport.scrollHeight;
   }
   function meanRootX() { return tree.roots.reduce((a, id) => a + tree.nodes.get(id).x, 0) / tree.roots.length; }
@@ -493,6 +501,7 @@
     let comp = null;   // composition 은 새 문장이 tree 에 들어가기 전의 tree 로 계산한다 (read-only). 실패하면 출력만 건너뛴다
     try { comp = composeFor(editing, text, name); } catch (e) { console.warn('[print] composition failed', e); }
     cancelAnim(); const from = snapshotPositions();
+    tree.setFixedObstacles(seedObstacles());   // 화면에 있는 공중 씨앗 bbox 를 고정 장애물로 (새 문장 + local repair 만 피한다)
     const r = tree.addChild(editing, { text, name });   // 선택한 문장의 child 로만 추가
     if (r.unresolved) { notice.show(CFG.UI_TEXT.NO_SPACE); lastReport = Object.assign({}, r, { unresolvedCount: 1 }); renderPanel(+svg.getAttribute('width'), +svg.getAttribute('height')); return; }
     lastAdded.push(r.node.id);
@@ -531,11 +540,19 @@
   viewport.addEventListener('click', (e) => { if (suppressClick) { suppressClick = false; e.stopPropagation(); e.preventDefault(); } }, true);   // 드래그 끝에 생기는 click 은 버린다
 
   // ── SEED 정보 drawer (오른쪽 overlay: TREE canvas / scroll / solver 와 무관) ──
+  // 식물 설명: 서버(GET /api/seed-descriptions)에서 읽는다 — 모든 역할이 같은 값. drawer 를 열 때마다 다시 읽어 admin 의 수정이 바로 보인다. 비어 있으면 설명 영역이 숨겨진다
+  let seedDescriptions = {};
+  const refreshDescriptions = () => window.PlantTreeSeedDescriptions.load().then((d) => { seedDescriptions = d; drawer.refresh(); }).catch(() => { /* 서버 없음: 이전 값 유지 */ });
   const drawer = SeedDrawer.createSeedDrawer({
-    seeds: Seeds.byId,
-    els: { root: $('#seed-drawer'), title: $('#seed-drawer-title'), image: $('#seed-drawer-image'), imagePlaceholder: $('#seed-drawer-image-ph'),
-      description: $('#seed-drawer-desc'), close: $('#seed-drawer-close') },
-    onToggle: (open) => $('#stage').classList.toggle('drawer-open', open),   // sun indicator 위치만 정리 (layout 영향 없음)
+    seeds: Seeds.byId, describe: (id) => seedDescriptions[id] || '',
+    renderDescription: (text, els) => {   // 맨 앞 "라벨: 값" 줄 → 사진 아래 오른쪽 정보 / 나머지: 본문 [n] → 윗첨자, 줄 시작 "[n] 내용" → 하단 각주 (plain text → DOM, innerHTML 없음)
+      const { info, rest } = window.PlantTreeInfo.split(text);
+      window.PlantTreeInfo.render(document, els.facts, info);
+      window.PlantTreeFootnotes.render(document, els.description, els.footnotes, rest);
+    },
+    els: { root: $('#seed-drawer'), title: $('#seed-drawer-title'), facts: $('#seed-drawer-facts'), image: $('#seed-drawer-image'), imagePlaceholder: $('#seed-drawer-image-ph'),
+      description: $('#seed-drawer-desc'), footnotes: $('#seed-drawer-notes'), close: $('#seed-drawer-close') },
+    onToggle: (open) => { $('#stage').classList.toggle('drawer-open', open); if (open) refreshDescriptions(); },   // sun indicator 위치만 정리 (layout 영향 없음)
   });
   // ── 알림 popup (viewport overlay; TREE canvas / drawer / solver 와 무관). 문구는 config UI_TEXT ──
   const notice = window.PlantTreeNotice.createNotice({ els: { root: $('#notice'), message: $('#notice .notice-message'), ok: $('#notice .notice-ok') }, okText: CFG.UI_TEXT.OK });
@@ -571,16 +588,17 @@
   }
   const swayCtl = !swayCfg.ENABLED || labMode ? null : window.PlantTreeSway.createIdleSway({   // Layout Lab(admin) 에는 적용하지 않는다
     idleMs: swayCfg.IDLE_START_MS,
-    isBlocked: () => dlg.open || drawer.isOpen() || pv.open || notice.isOpen() || pvNotice.isOpen() || document.hidden || !!anim,   // 입력 창 / drawer / popup / 성장 애니메이션 중에는 시작하지 않는다
+    isBlocked: () => drawer.isOpen() || document.hidden || !!anim,   // drawer / 성장 애니메이션 중에는 시작하지 않는다 (popup 이 열려 있어도 뒤 화면은 계속 흔들린다)
     reducedMotion: () => !!(reducedMotionQ && reducedMotionQ.matches),   // prefers-reduced-motion: 시작하지 않는다 (CSS 도 이중으로 끈다)
     onStart: () => svg.classList.add('sway'), onStop: swayStopSmooth,
     now: () => performance.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (id) => clearTimeout(id),
   });
   if (swayCtl) {
-    const act = () => swayCtl.activity();
+    const inPopup = (e) => !!(e.target && e.target.closest && e.target.closest('dialog, .notice'));   // popup 안의 입력(타이핑 / 클릭)은 뒤 화면 sway 를 멈추지 않는다
+    const act = (e) => { if (e && inPopup(e)) return; swayCtl.activity(); };
     for (const t of ['pointerdown', 'mousedown', 'click', 'touchstart', 'keydown', 'wheel']) window.addEventListener(t, act, { passive: true, capture: true });
     let lx = null, ly = null;   // 움직임이 없는 가짜 mousemove(layout 변화로 브라우저가 보내는 것)는 입력으로 보지 않는다
-    for (const t of ['pointermove', 'mousemove']) window.addEventListener(t, (e) => { if (e.clientX === lx && e.clientY === ly) return; lx = e.clientX; ly = e.clientY; swayCtl.activity(); }, { passive: true, capture: true });
+    for (const t of ['pointermove', 'mousemove']) window.addEventListener(t, (e) => { if (e.clientX === lx && e.clientY === ly) return; lx = e.clientX; ly = e.clientY; if (inPopup(e)) return; swayCtl.activity(); }, { passive: true, capture: true });
     dlg.addEventListener('close', act);   // editor 가 닫히면 그때부터 다시 idle 시간을 센다
     swayCtl.start();
   }
@@ -599,6 +617,7 @@
 
   async function boot() {
     await loadSeedArt();
+    refreshDescriptions();
     try { const r = await repo.load(); tree = parseTree(r.tree) || newTree(); } catch (e) { tree = newTree(); }
     targetId = tree.roots[0];
     booted = true;

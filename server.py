@@ -29,6 +29,7 @@ plant-tree-design 로컬 서버 (표준 라이브러리만 사용).
      401 = token 없음 / 틀림,  403 = 유효한 token 이지만 그 역할에 권한 없음 (또는 participant 가 허용되지 않은 변경),  409 = version conflict.
  - 읽기 정책: GET /api/tree 와 /api/role 은 token 없이 공개.  GET /api/prints* (출력 기록 PNG / JSON: 참여자 문장과 이름)는 admin 전용 (viewer 401, participant 403).
      프로젝트 폴더를 정적 serving 하지만 data/ (SQLite) · exports/ · backups/ · .git/ 은 정적으로 내보내지 않는다 (404) — 읽으려면 위 API 를 거쳐야 한다.
+ - GET /api/seed-descriptions : 식물(SEED) drawer 설명 { ok, descriptions: { seedId: text } } (누구나 읽기).  PUT /api/seed-descriptions/<seedId> { description } : admin 전용 (식물 하나만 덮어쓴다). SQLite 테이블 seed_descriptions — TREE 와 별개.
  - GET /api/role : (읽기 전용) 현재 요청의 역할 { ok, role: "viewer"|"participant"|"admin"|"open", authRequired }. 틀린 token 이면 401. client 가 '권한 없음' 과 '서버 장애' 를 구분하는 데 쓴다.
  - 쓰기 endpoint 가 있으므로 기본으로 127.0.0.1 에만 bind 한다.
  - 쓰기 요청(PUT/POST)은 Host header 의 hostname 이 허용 목록에 있어야 한다 (DNS rebinding 방지). 기본 허용: localhost / 127.0.0.1 / ::1.
@@ -129,8 +130,38 @@ def init_db(db_path):
                      "version INTEGER NOT NULL, "
                      "updated_at TEXT NOT NULL, "
                      "data TEXT NOT NULL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS seed_descriptions ("     # 식물(SEED) drawer 설명: TREE 와 별개의 metadata (seed_id 별 한 행)
+                     "seed_id TEXT PRIMARY KEY, "
+                     "description TEXT NOT NULL, "
+                     "updated_at TEXT NOT NULL)")
     finally:
         conn.close()
+
+
+SEED_ID_RE = re.compile(r"^seed-[a-z0-9-]{1,40}$")
+MAX_DESCRIPTION_LEN = 5000
+
+
+def get_descriptions(db_path):
+    """→ { seed_id: description } (설명이 저장된 식물만)"""
+    conn = db_connect(db_path)
+    try:
+        return {r[0]: r[1] for r in conn.execute("SELECT seed_id, description FROM seed_descriptions")}
+    finally:
+        conn.close()
+
+
+def put_description(db_path, seed_id, description):
+    """seed_id 한 개의 설명만 덮어쓴다 (다른 식물은 건드리지 않는다). plain text 로 저장하고 '' 도 허용(= 설명 없음). → updated_at"""
+    updated_at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
+    conn = db_connect(db_path)
+    try:
+        conn.execute("INSERT INTO seed_descriptions (seed_id, description, updated_at) VALUES (?, ?, ?) "
+                     "ON CONFLICT(seed_id) DO UPDATE SET description = excluded.description, updated_at = excluded.updated_at",
+                     (seed_id, description, updated_at))
+    finally:
+        conn.close()
+    return updated_at
 
 
 def get_tree_state(db_path):
@@ -628,6 +659,11 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                 if auth.enabled and self.headers.get("Authorization") and role is None:
                     return self._unauthorized()
                 return self._json(HTTPStatus.OK, {"ok": True, "role": role or "viewer", "authRequired": auth.enabled})
+            if path == "/api/seed-descriptions":      # 읽기는 누구나 (viewer / participant / admin 모두 같은 설명)
+                try:
+                    return self._json(HTTPStatus.OK, {"ok": True, "descriptions": get_descriptions(db_path)})
+                except sqlite3.Error as e:
+                    return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
             if path == "/api/tree":
                 try:
                     st = get_tree_state(db_path)
@@ -674,8 +710,31 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                 self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "bad request: %s" % e})
                 return fail
 
+        def _put_description(self, seed_id):
+            """PUT /api/seed-descriptions/<seedId> { description } — admin 만 (participant 403 / token 없음 401)"""
+            if not self._host_ok():
+                return
+            if self._authorize(("admin",)) is None:
+                return
+            if not SEED_ID_RE.match(seed_id):
+                return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "bad seed id"})
+            payload = self._read_json_body()
+            if payload is None:
+                return
+            desc = payload.get("description") if isinstance(payload, dict) else None
+            if not isinstance(desc, str) or len(desc) > MAX_DESCRIPTION_LEN:
+                return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "description must be a string of at most %d characters" % MAX_DESCRIPTION_LEN})
+            try:
+                updated_at = put_description(db_path, seed_id, desc)
+            except sqlite3.Error as e:
+                return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
+            return self._json(HTTPStatus.OK, {"ok": True, "seedId": seed_id, "updatedAt": updated_at})
+
         def do_PUT(self):
-            if self.path.split("?")[0] != "/api/tree":
+            route = self.path.split("?")[0]
+            if route.startswith("/api/seed-descriptions/"):
+                return self._put_description(unquote(route[len("/api/seed-descriptions/"):]))
+            if route != "/api/tree":
                 return self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
             if not self._host_ok():
                 return

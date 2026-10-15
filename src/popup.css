@@ -1,0 +1,26 @@
+/*
+ * 공통 팝업 스타일 — index.html(참여자 문장 입력 / 출력 미리보기 / 안내 popup)과 admin.html(문장 수정 · 추가)이 함께 쓴다.
+ * 기준: 어드민 "새 문장 추가" popup. 흰 배경 / 검정 1px 실선 / 직각 / 그림자 · 그라데이션 없음.
+ * 글씨와 아이콘은 불투명한 검정만 쓴다 (opacity · rgba 로 흐리게 하지 않는다). 위계는 크기 · 굵기 · 여백으로 만든다.
+ * 크기 / 배치는 각 화면의 CSS 가 정하고, 이 파일은 색 · 테두리 · 모서리 · 버튼 · 입력창의 시각 규칙만 가진다 (OS 색상 모드와 무관하게 항상 같다).
+ */
+dialog, .notice-box { background: #fff; color: #000; border: 1px solid #000; border-radius: 0; box-shadow: none; outline: none; opacity: 1; }
+dialog::backdrop { background: transparent; }   /* 뒤 화면을 흐리지 않는다 — 클릭 / 입력 차단은 modal(showModal) 이 그대로 맡는다 */
+
+dialog h3 { color: #000; font-weight: 700; }
+dialog label, dialog .ctx, dialog .count, dialog .meta, dialog .empty, .notice-message { color: #000; opacity: 1; }
+dialog .count.full { color: #000; font-weight: 700; }
+
+dialog textarea, dialog input[type=text], dialog input[type=password], dialog select { background: #fff; color: #000; border: 1px solid #000; border-radius: 0; opacity: 1; }
+dialog textarea:focus, dialog input:focus, dialog select:focus { outline: 2px solid #000; outline-offset: 0; }   /* focus 는 테두리를 굵게 */
+dialog textarea::placeholder, dialog input::placeholder { color: #000; opacity: 1; font-style: italic; }   /* 투명도 대신 기울임으로 입력값과 구분 */
+
+dialog button, .notice-ok { background: #fff; color: #000; border: 1px solid #000; border-radius: 0; opacity: 1; }
+dialog button:hover, .notice-ok:hover { background: #eee; color: #000; border-color: #000; }
+dialog button:focus-visible, .notice-ok:focus-visible { outline: 2px solid #000; outline-offset: 2px; }
+dialog button.primary { background: #fff; color: #000; border-color: #000; font-weight: 700; }   /* 주요 버튼은 색이 아니라 굵기로 */
+dialog button.primary:hover { background: #eee; }
+dialog button:disabled, .notice-ok:disabled { background: #fff; color: #000; border-style: dashed; opacity: 1; cursor: not-allowed; }   /* disabled 는 점선 테두리 */
+
+dialog .rel-box { border: 1px solid #000; border-radius: 0; }
+dialog #rel-new { background: #fff; color: #000; border: 1px solid #000; border-radius: 0; }
