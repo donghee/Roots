@@ -38,7 +38,7 @@
     }
     return w;
   };
-  const newTree = () => new PlantTree({ measure, nodeMode: NODE_MODE, solver: SOLVER, seeds: Seeds.SEEDS });   // SEED 5개 (id/name 은 src/seeds.js)
+  const newTree = () => new PlantTree({ measure, nodeMode: NODE_MODE, solver: SOLVER, seeds: Seeds.SEEDS.map((x) => Object.assign({}, x, { intro: { id: Seeds.introId(x.id), text: Seeds.INITIAL_INTRO_TEXT[x.id] || '' } })) });   // SEED 5개 (id/name 은 src/seeds.js) + 각 SEED 의 첫 문장 intro node (초기 text 는 TREE 를 처음 만들 때만 쓴다)
 
   // ── 상태 ──────────────────────────────────────────────────────
   let tree = newTree();   // 서버/localStorage 에서 불러오기 전까지의 임시 값 (boot() 가 교체한다)
@@ -53,7 +53,7 @@
   const isDefaultVariant = NODE_MODE === 'measured' && SOLVER === CFG.INSERT_SOLVER && NODE_FONT === CFG.NODE_FONT;
   const repo = window.PlantTreeRepository.createRepository({ storage: localStorage, storageKey: STORAGE_KEY, serverEnabled: isDefaultVariant, strictOffline: true, getToken: () => Auth.getToken(authRole) });   // strictOffline: 서버가 확인한 TREE 만 localStorage(cache)에 쓴다
   let booted = false, conflictPending = false;
-  const parseTree = (json) => { try { if (!json) return null; const t = PlantTree.fromJSON(json, { measure, nodeMode: NODE_MODE, solver: SOLVER }); t.applySeedTexts(Seeds.SEEDS); return t; } catch (e) { return null; } };   // 저장된 root text 대신 현재 seedSentence 를 쓴다
+  const parseTree = (json) => { try { if (!json) return null; const t = PlantTree.fromJSON(json, { measure, nodeMode: NODE_MODE, solver: SOLVER }); return t; } catch (e) { return null; } };
   function save() {   // → Promise<'saved'|'conflict'|'offline'|'local'> (booted 전이면 undefined)
     if (!booted) return undefined;
     return repo.save(tree.toJSON()).then((st) => {
@@ -142,10 +142,10 @@
   }
 
   // ── SEED 렌더 ─────────────────────────────────────────────────
-  // SEED 는 domain 상 root 이다. 화면에는 (1) 가로 기준선 아래의 SEED 아이콘 (시각적 출발점) 과 (2) 기준선 위의 SEED 문장이 함께 보이고, 둘이 하나의 SEED 클릭 영역이다.
+  // SEED 는 domain 상 root(식물 identity / anchor)이다. 화면에는 가로 기준선 아래의 SEED 아이콘만 그린다 (클릭 → 식물 drawer).
+  //  - 가로선 위 첫 문장은 SEED 의 첫 child 인 일반 sentence node (intro) 라서 아래 일반 node 렌더 경로가 그린다. SEED 전용 문장 renderer 는 없다.
   //  - 아이콘 path: src/seed-icon.js (assets/icons/seed.svg 와 같은 도형). S = 아이콘 높이, 폭은 비율대로. 색은 CSS(.seed-icon) 로 항상 검정.
-  //  - 문장: src/seeds.js 의 seedSentence → tree 의 root.text → (일반 문장과 같은) 줄바꿈 / w / h. 위치는 layout 의 root box 그대로 (x = root.x 가운데, 바닥 = root.y, 위쪽으로 쌓임) 이므로 충돌 판정에 이미 포함된다.
-  //  - trunk: 아이콘 위 → 기준선 → 문장 box 바닥. child 가지는 일반 부모처럼 문장 box 위 중앙(root.top, 충돌 판정 곡선과 같은 시작점)에서 갈라진다 → 가지가 문장을 관통하지 않는다.
+  //  - trunk: 아이콘 위 → 기준선 → root(크기 0 anchor). 첫 문장은 일반 child 가지로 root 위에서 갈라진다.
   const SeedIcon = window.PlantTreeSeedIcon, seedIconW = (S) => (S * SeedIcon.WIDTH) / SeedIcon.HEIGHT;
   // 식물별 씨앗 라인드로잉(src/seeds.js 의 seedSvg): 불러온 것만 쓴다. 없는 SEED 는 기존 generic 씨앗 아이콘 (공중 씨앗도 나오지 않는다)
   const seedArt = {};   // seedId → { href, aspect(가로/세로) }
@@ -158,19 +158,14 @@
     return `<g class="seed-icon-wrap"><rect class="icon-hit" x="${-w / 2}" y="${-S}" width="${w}" height="${S}"/>` +
       (art ? `<image class="seed-art" href="${esc(art.href)}" x="${-w / 2}" y="${-S}" width="${w}" height="${S}" preserveAspectRatio="xMidYMid meet"/>`
         : `<path class="seed-icon" transform="translate(${-w / 2},${-S}) scale(${S / SeedIcon.HEIGHT})" d="${SeedIcon.PATH}"/>`) + '</g>'; };
-  /** SEED 시각 기하 (data y, 위쪽이 +). 모든 SEED 는 y=0 이다. 위에서부터: 문장 box [base, top] → 기준선 → 아이콘 [iconBottom, iconTop]. */
+  /** SEED 시각 기하 (data y, 위쪽이 +). 모든 SEED 는 y=0 이다. 위에서부터: root anchor [base, top] → 기준선 → 아이콘 [iconBottom, iconTop]. */
   function seedGeom(root) {
     const base = root.y, ground = base - CFG.TRUNK_ABOVE_GROUND, iconTop = ground - CFG.SEED_ICON_GAP, iconBottom = iconTop - CFG.SEED_ICON_SIZE;
     return { base, top: root.top, ground, iconTop, iconBottom };
   }
-  /** 아이콘 + 문장. 좌표 원점 = 아이콘 아래 중앙. 문장에는 node 단위 sway 가 없다 (TREE 단위 skew 만 — 땅 쪽 기준점). */
+  /** 아이콘만. 좌표 원점 = 아이콘 아래 중앙. */
   function seedSvg(n, g, X, Y, cls) {
-    const S = CFG.SEED_ICON_SIZE, bottomY = Y(g.iconBottom), sTop = Y(g.top), sBase = Y(g.base);
-    // 씨앗 그림(.seed-icon-wrap: hover 확대 + click → 식물 drawer)과 seedSentence(.seed-sentence-g: 일반 문장처럼 click → 새 child 작성)는 서로 다른 클릭 영역이다
-    let s = `<g class="${cls}" data-id="${n.id}" transform="translate(${X(n.x)},${bottomY})">` + seedIcon(n.id, S) +
-      `<g class="seed-sentence-g"><rect class="hit${dev.dbg ? ' dbg' : ''}" x="${-n.w / 2}" y="${sTop - bottomY}" width="${n.w}" height="${sBase - sTop}"/>`;
-    n.lines.forEach((ln, i) => { s += `<text class="t seed-sentence" font-weight="${n.fontWeight}" x="0" y="${Y(g.base + n.h) - bottomY + CFG.NODE_PAD + CFG.LINE_HEIGHT * (i + 0.5)}">${esc(ln)}</text>`; });
-    return s + '</g></g>';
+    return `<g class="${cls}" data-id="${n.id}" transform="translate(${X(n.x)},${Y(g.iconBottom)})">` + seedIcon(n.id, CFG.SEED_ICON_SIZE) + '</g>';
   }
 
   // ── 성장 애니메이션 (렌더링 전용) ──────────────────────────────
@@ -206,6 +201,8 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   function render() { if (anim) { draw(false); return; } draw(true); }   // 애니메이션 중 다시 그리기 요청(선택 변경/resize)은 현재 프레임을 유지
+
+  const isBlank = (n) => !!n.parentId && !String(n.text).trim();   // 빈 문장 node (admin 입력 대기 중인 intro): 그리지 않고 클릭도 없다
 
   function draw(withPanel) {
     if (!anim) tree.recompute();
@@ -251,13 +248,14 @@
       const seg = g < 1 ? bezierPrefix(full, g) : full;
       P.set(n.id, fresh(n.id) ? seg[3] : cur);
       if (n.deleted && !CFG.SHOW_DELETED_BRANCH) continue;
+      if (isBlank(n)) continue;   // 아직 작성되지 않은 첫 문장 (admin 입력 대기): 가지도 그리지 않는다
       const q = seg.map(([x, y]) => `${X(x)},${Y(y)}`);
       const rb = rootMap.get(n.id);
       bufB.set(rb, bufB.get(rb) + `<path class="branch${n.deleted ? ' deleted' : ''}" data-for="${n.id}" d="M${q[0]} C${q[1]} ${q[2]} ${q[3]}"/>`);
     }
     const hl = dev.hl;
     for (const n of tree.order) {
-      if (n.deleted) continue;   // soft-deleted: text 는 렌더하지 않고(클릭/편집 불가), branch 는 위에서 SHOW_DELETED_BRANCH 로 따로 제어
+      if (n.deleted || isBlank(n)) continue;   // soft-deleted: text 는 렌더하지 않고(클릭/편집 불가), branch 는 위에서 SHOW_DELETED_BRANCH 로 따로 제어
       const cls = ['node', n.parentId ? '' : 'seed', n.id === targetId ? 'target' : '',
         hl && movedIds.has(n.id) ? 'moved' : '', hl && freshIds.has(n.id) ? 'fresh' : ''].filter(Boolean).join(' ');
       const rn = rootMap.get(n.id);
@@ -412,7 +410,7 @@
       nearDuplicateThreshold: CFG.NEAR_DUPLICATE_THRESHOLD, nearDuplicatePenalty: CFG.NEAR_DUPLICATE_PENALTY, relation: CFG.RELATION, context: CFG.CONTEXT });
     const sel = tree.nodes.get(selectedId);
     const out = Related.composeOutput({ relatedSentences: rel, relatedCount: CFG.RELATED_OUTPUT_COUNT, corpus: Related.corpusOf(tree), plant: Related.plantOf(tree, selectedId, Seeds.byId),   // plant = selected 문장의 home SEED (image 경로는 SEED metadata)
-      selectedSentence: { id: selectedId, text: sel.parentId ? sel.text : '', name: sel.name }, newSentence: { text, name }, context: CFG.CONTEXT });
+      selectedSentence: { id: selectedId, text: sel.text, name: sel.name }, newSentence: { text, name }, context: CFG.CONTEXT });
     const printData = Print.buildPrintData(out, CFG.SITE_TITLE), debugData = Print.buildDebugData(out);
     return { out, printData, debugData, record: Print.buildArchiveRecord({ out, title: CFG.SITE_TITLE, paperWidthMm: CFG.PRINT.PAPER_WIDTH_MM, archiveImageWidthPx: CFG.ARCHIVE_IMAGE_WIDTH_PX }) };
   }
@@ -554,9 +552,10 @@
     if (icon) { const sg = icon.closest('.node.seed'); if (sg) { drawer.open(sg.dataset.id); if (labMode) { targetId = sg.dataset.id; render(); } } return; }   // Lab 의 개발 패널만 targetId 를 쓴다
     const g = e.target.closest('.node');
     if (!g) return;
-    if (!canInteract) return;   // viewer: 문장 (seedSentence 포함)은 선택 / 입력 팝업 없음 (CSS 로 이미 클릭이 안 되고, 여기서도 한 번 더 막는다)
+    if (g.classList.contains('seed')) return;   // SEED root 는 문장이 아니다 (씨앗 그림 클릭은 위에서 drawer 로 처리)
+    if (!canInteract) return;   // viewer: 문장 (첫 문장 포함)은 선택 / 입력 팝업 없음 (CSS 로 이미 클릭이 안 되고, 여기서도 한 번 더 막는다)
     if (!(await ensureCanWrite())) return;   // 장애 중 / 작성 권한 없음이면 새 문장 작성을 시작하지 않는다 (장애는 상단 status, 권한은 안내 popup)
-    openEditor(g.dataset.id);   // seedSentence 도 일반 문장처럼: 이 id(= SEED root id)를 parent 로 기존 add-child 흐름 (120자 제한 포함)
+    openEditor(g.dataset.id);   // 첫 문장(intro)도 다른 문장과 같은 add-child 흐름 (120자 제한 포함)
   });
 
   // ── idle sway (visual only): 입력이 CFG.SWAY.IDLE_START_MS 동안 없으면 svg 에 class 'sway' 를 붙여 CSS animation 을 켠다. 입력이 있으면 즉시 떼고 원래 위치로 돌려보낸다.

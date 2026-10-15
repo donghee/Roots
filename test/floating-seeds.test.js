@@ -75,14 +75,14 @@ test('seedSvg metadata: 5개 SEED 모두 assets/seeds 의 실제 SVG (viewBox �
   for (const f of ['src/app.js', 'src/floating-seeds.js', 'index.html']) assert.ok(!/assets\/seeds\//.test(read(f)), f + ' 에 SVG 경로 하드코딩 없음');
 });
 
-test('hint 제거 + seedSentence = 일반 문장 interaction (click → 작성), 씨앗 그림 = drawer (정적 검사)', () => {
+test('hint 제거 + 첫 문장(intro) = 일반 문장 interaction (click → 작성), 씨앗 그림 = drawer (정적 검사)', () => {
   const html = read('index.html'), app = read('src/app.js'), cfgSrc = read('src/config.js');
   assert.ok(!/seed-hint|hint-label|SEED_HINT|updateSeedHint|씨앗을 클릭해 보세요/.test(html + app + cfgSrc), 'hint 완전 제거');
   const click = app.match(/svg\.addEventListener\('click', async \(e\) => \{[\s\S]*?\n  \}\);/)[0];
   assert.ok(/seed-icon-wrap[\s\S]*drawer\.open\(sg\.dataset\.id\)[\s\S]*return;[\s\S]*openEditor\(g\.dataset\.id\)/.test(click), '씨앗 그림 → drawer 후 return / 그 밖(seedSentence 포함) → openEditor');
   assert.ok(!/!n\.parentId\) \{ drawer/.test(click), 'seedSentence click 에서 drawer 제거');
-  assert.ok(/class="seed-sentence-g"><rect class="hit/.test(app) && /seed-icon-wrap/.test(app));
-  assert.ok(/svg\.viewer \.node:not\(\.seed\), svg\.viewer \.node\.seed \.seed-sentence-g \{ pointer-events: none/.test(html), 'viewer 는 seedSentence 클릭 없음');
+  assert.ok(/seed-icon-wrap/.test(app) && !/seed-sentence-g/.test(app));
+  assert.ok(/svg\.viewer \.node:not\(\.seed\) \{ pointer-events: none/.test(html), 'viewer 는 첫 문장 클릭 없음');
   assert.ok(/canInteract\) return;[\s\S]*ensureCanWrite/.test(click));
 });
 

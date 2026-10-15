@@ -8,7 +8,7 @@ const { createSeedDrawer } = require('../src/seed-drawer.js');
 let passed = 0;
 function test(name, fn) { try { fn(); passed++; console.log('  ok  ' + name); } catch (e) { console.log('FAIL  ' + name + '\n      ' + (e.stack || e).split('\n').slice(0, 6).join('\n      ')); process.exitCode = 1; } }
 const IDS = Seeds.SEEDS.map((s) => s.id), NAMES = ['갯오동나무', '환삼덩굴', '돼지풀', '양미역취', '털물참새피'];
-const SENTENCES = Seeds.SEEDS.map((s) => s.seedSentence || s.name);   // SEED 로 화면에 보이는 문장 (src/seeds.js)
+const SENTENCES = Seeds.SEEDS.map((s) => s.name);   // intro 없이 만든 SEED root 는 name 을 text 로 쓴다
 const mk = (mode, config) => new PlantTree({ nodeMode: mode || 'measured', seeds: Seeds.SEEDS, config });
 const xy = (t, filter) => JSON.stringify([...t.nodes.values()].filter((n) => !filter || filter(n)).sort((a, b) => a.seq - b.seq).map((n) => [n.id, n.x, n.y, n.dx, n.level]));
 const rnd = (seed) => { let s = seed; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };
@@ -50,7 +50,7 @@ function grow(t, steps, seed, only) {
 for (const mode of ['fixed', 'measured']) {
   console.log('--- ' + mode);
   test('A. reset(초기 상태) 후 SEED 정확히 5개 (' + mode + ')', () => { const t = mk(mode); assert.strictEqual(t.roots.length, 5); assert.deepStrictEqual(t.roots, IDS); assert.ok(t.roots.every((id) => t.nodes.get(id).parentId === null && !t.nodes.get(id).deleted)); assert.strictEqual(t.nodes.size, 5); });
-  test('B. SEED 이름 (' + mode + ')', () => { const t = mk(mode); assert.deepStrictEqual(t.roots.map((id) => t.nodes.get(id).name), NAMES); assert.deepStrictEqual(t.roots.map((id) => t.nodes.get(id).text), SENTENCES); assert.ok(SENTENCES.every((x) => x && x !== ''), 'seedSentence 없음'); assert.deepStrictEqual(Seeds.SEEDS.map((s) => s.name), NAMES); });
+  test('B. SEED 이름 (' + mode + ')', () => { const t = mk(mode); assert.deepStrictEqual(t.roots.map((id) => t.nodes.get(id).name), NAMES); assert.deepStrictEqual(t.roots.map((id) => t.nodes.get(id).text), SENTENCES);  assert.deepStrictEqual(Seeds.SEEDS.map((s) => s.name), NAMES); });
   test('C. 각 SEED 삭제 불가, SEED 편집도 불가 (' + mode + ')', () => {
     const t = mk(mode); const before = xy(t);
     for (const id of IDS) { const r = t.deleteNode(id); assert.strictEqual(r.ok, false); assert.strictEqual(r.reason, 'seed'); const e = t.editNode(id, { text: '바꿈' }); assert.strictEqual(e.editConflict, true); assert.strictEqual(e.reason, 'seed'); }

@@ -194,7 +194,7 @@ test('렌더 정책: text / branch 표시는 독립 설정, collision 과 무관
   assert.strictEqual(CFG.SHOW_DELETED_TEXT, false); assert.strictEqual(CFG.SHOW_DELETED_BRANCH, true);
   const app = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8');
   assert.ok(/if \(n\.deleted && !CFG\.SHOW_DELETED_BRANCH\) continue;/.test(app), 'branch 가시성은 SHOW_DELETED_BRANCH');
-  assert.ok(/if \(n\.deleted\) continue;/.test(app), 'deleted node 는 text/hit area 를 렌더하지 않아 클릭/편집 불가');
+  assert.ok(/if \(n\.deleted(?: \|\| isBlank\(n\))?\) continue;/.test(app), 'deleted node 는 text/hit area 를 렌더하지 않아 클릭/편집 불가');
 });
 
 test('app: 편집창 취소는 tree 를 건드리지 않고, "추가 취소" 는 이미 commit/저장된 node 의 soft delete', () => {

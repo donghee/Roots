@@ -241,6 +241,14 @@ NODE_LAYOUT_FIELDS = ("dx", "level")                                          # 
 NODE_KNOWN_FIELDS = NODE_DOMAIN_FIELDS + NODE_LAYOUT_FIELDS
 
 
+INTRO_PREFIX = "intro-"    # SEED 의 첫 문장 node id 규칙 (src/seeds.js introId)
+
+
+def _is_intro(n, roots):
+    """SEED 첫 문장 node: id 가 intro- 로 시작하는 root 의 child. (participant 가 새 문장으로 쓸 수 없다)"""
+    return isinstance(n.get("id"), str) and n["id"].startswith(INTRO_PREFIX) and n.get("parentId") in roots
+
+
 def validate_participant_change(old, new):
     """participant 가 PUT 한 TREE 가 '새 child 문장 1개 추가' 인지 검증한다. → 거절 사유(str) | None (허용)
     허용: 기존 node 전부 유지 (domain 필드 동일), layout(dx / level)만 변경 가능, 새 node 정확히 1개 (기존 살아 있는 node 또는 SEED 의 child).
@@ -283,11 +291,13 @@ def validate_participant_change(old, new):
         if any(o.get(k) != n.get(k) for k in extra):
             return "existing node has changed fields"
     if old is None:
-        sentences = [n for n in added if n.get("parentId") is not None]
         seeds = [n for n in added if n.get("parentId") is None]
         if sorted(n["id"] for n in seeds) != sorted(roots):
             return "initial tree must consist of its roots plus one sentence"
-        added = sentences
+        intros = [n for n in added if _is_intro(n, roots)]
+        if any(bool(i.get("deleted")) or not isinstance(i.get("text", ""), str) or len(i.get("text", "")) > MAX_SENTENCE_LEN for i in intros):
+            return "invalid intro sentence"
+        added = [n for n in added if n.get("parentId") is not None and not _is_intro(n, roots)]   # 초기 TREE = root + 각 SEED 의 첫 문장(intro) + 새 문장 1개
     if len(added) != 1:
         return "exactly one new sentence is allowed (got %d)" % len(added)
     n = added[0]
@@ -298,8 +308,8 @@ def validate_participant_change(old, new):
     parent = old_nodes.get(n["parentId"]) if old else next((x for x in nodes if x["id"] == n["parentId"]), None)
     if old and bool(parent.get("deleted")):
         return "parent is deleted"
-    if old is None and parent.get("parentId") is not None:
-        return "initial sentence must be a child of a root"
+    if old is None and parent.get("parentId") is not None and not _is_intro(parent, roots):
+        return "initial sentence must be a child of a root or an intro sentence"
     if bool(n.get("deleted")):
         return "new sentence must not be deleted"
     if not (isinstance(n.get("text"), str) and n["text"].strip()) or len(n["text"]) > MAX_SENTENCE_LEN:

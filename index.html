@@ -102,7 +102,7 @@
   svg.sway .sway-node { animation: sway-node var(--nd) ease-in-out var(--np) infinite; }
   @media (prefers-reduced-motion: reduce) { svg.sway .sway-tree, svg.sway .sway-node { animation: none; } }
   /* viewer (작성 token 없음 / 권한 확인 전): 문장 node 는 선택할 수 없다 — 클릭 / hover / 선택 상태 없음. SEED 는 그대로 클릭 가능 (식물 정보 drawer) */
-  svg.viewer .node:not(.seed), svg.viewer .node.seed .seed-sentence-g { pointer-events: none; cursor: auto; }   /* seedSentence 도 문장이라 viewer 는 클릭 없음 (씨앗 그림은 drawer 용으로 클릭 가능) */
+  svg.viewer .node:not(.seed) { pointer-events: none; cursor: auto; }   /* 첫 문장(intro)도 일반 문장이라 viewer 는 클릭 없음 (씨앗 그림은 drawer 용으로 클릭 가능) */
   #viewport { user-select: none; -webkit-user-select: none; }
   /* 노드 박스는 화면에 그리지 않는다: 투명 hit area 만 있고, 상태(선택/이동/신규)는 글자 색으로만 표시 */
   .node rect.hit { fill: transparent; stroke: none; }
@@ -110,8 +110,6 @@
   .node text { fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .node:hover text.t { fill: var(--target); }   /* hover: 문장 색만 바뀐다 (형광펜/밑줄 없음) */
   .node.target text.t { fill: var(--target); }   /* 선택: 색만 (밑줄 없음) */
-  .node.seed:hover text.t { fill: var(--ink); }   /* 씨앗 그림 hover 가 문장 색을 바꾸지 않는다 */
-  .node.seed .seed-sentence-g:hover text.t, .node.seed.target text.t { fill: var(--target); }   /* seedSentence 는 일반 문장처럼: hover / 선택 시 문장 색만 바뀐다 */
   .node.moved text.t { fill: var(--moved); }
   .node.fresh text.t { fill: var(--new); }
   #mode-link, #solver-link, #font-link { color: var(--target); font-size: 12px; }

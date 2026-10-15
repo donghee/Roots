@@ -36,12 +36,26 @@
     item('출력 기록 수', printsFailed ? '—' : s.prints);
   }
 
+  function renderIntros() {   // SEED 별 첫 문장: 기존 수정 dialog(openDialog 'edit') 를 그대로 쓴다
+    const ul = $('#i-list'); ul.textContent = '';
+    for (const s of Seeds.SEEDS) {
+      const r = rows.find((x) => x.id === Seeds.introId(s.id));
+      const btn = el('button', { type: 'button', class: 'i-edit' }, r && r.text ? '수정' : '작성');
+      btn.disabled = !r || r.deleted || !canWrite;
+      if (r) btn.addEventListener('click', () => openDialog('edit', r));
+      ul.append(el('li', {}, el('strong', {}, s.name + ' — 첫 문장'), ' ', el('span', { class: 'text' }, r ? (r.text || '(아직 작성되지 않음)') : '(node 없음)'), ' ', btn));
+    }
+  }
+
   function renderSentences() {
+    renderIntros();
     const list = D.filterRows(rows, { seedId: $('#s-tree').value, includeDeleted: $('#s-deleted').checked, query: $('#s-query').value });
     const body = $('#s-body');
     body.textContent = '';
     for (const r of list) {
       const btn = el('button', { type: 'button' }, '삭제'), editBtn = el('button', { type: 'button', class: 'a-edit' }, '수정'), addBtn = el('button', { type: 'button', class: 'a-add' }, '새 문장 추가');
+      if (r.intro) btn.disabled = true;   // 첫 문장은 삭제 불가 (수정만)
+      if (!r.text.trim()) addBtn.disabled = true;   // 비어 있는 첫 문장 아래에는 먼저 문장을 작성해야 한다
       if (r.deleted || !canWrite) { btn.disabled = true; editBtn.disabled = true; addBtn.disabled = true; }
       btn.addEventListener('click', () => onDelete(r));
       editBtn.addEventListener('click', () => openDialog('edit', r));

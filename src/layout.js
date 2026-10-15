@@ -63,8 +63,6 @@
   }
 
   // ── 트리 ────────────────────────────────────────────────────
-  /** SEED 에 화면 / 측정 / layout 이 쓰는 문장: metadata 의 seedSentence (없으면 name). 문장은 src/seeds.js 한 곳에서만 정의한다. */
-  const seedText = (s) => s.seedSentence || s.name || '';
 
   class PlantTree {
     constructor(opts = {}) {
@@ -114,6 +112,7 @@
       const c = this.cfg;
       const weight = node.parentId === null ? c.SEED_FONT_WEIGHT : c.FONT_WEIGHT;
       const m = (s) => this.measure(s, weight);
+      if (node.parentId === null && !node.text) { node.lines = []; node.fontWeight = weight; node.w = 0; node.h = 0; return; }   // 문장 없는 SEED root = 크기 0 anchor
       const inner = c.NODE_WIDTH - 2 * c.NODE_PAD;
       node.lines = wrapText(node.text, inner, m);
       node.fontWeight = weight;
@@ -126,7 +125,7 @@
     }
 
     /**
-     * SEED(= TREE root) 추가. data: { id?, name?, text?, dx? }
+     * SEED(= TREE root) 추가. data: { id?, name?, text?, dx? }  (text 가 '' 면 문장 없는 anchor — 첫 문장은 별도의 일반 child node)
      *  - id 를 주면 그 id 를 그대로 쓴다 (안정적인 SEED id). 일반 node id 카운터는 소비하지 않는다.
      *  - dx 를 주면 그 world x 에 놓는다. 없으면 기존처럼 현재 bounds 오른쪽에 SEED_SPACING 만큼 띄운다.
      * SEED 의 world 위치는 insertion 중에는 고정이지만(solver 의 hard constraint), 값 자체는 평범한 dx 라서 나중에 forest-level 이동도 가능하다.
@@ -135,7 +134,7 @@
       this.recompute();
       if (data.id && this.nodes.has(data.id)) throw new Error('duplicate seed id ' + data.id);
       const savedId = this._nextId;
-      const n = this._newNode(null, { text: data.text || data.name || this.cfg.SEED_TEXT, name: data.name || '' });
+      const n = this._newNode(null, { text: data.text !== undefined ? data.text : data.name || this.cfg.SEED_TEXT, name: data.name || '' });
       if (data.id) { this.nodes.delete(n.id); this._nextId = savedId; n.id = data.id; this.nodes.set(n.id, n); }
       if (data.dx !== undefined) n.dx = data.dx;
       else if (this.roots.length) n.dx = this.bounds().maxX + this.cfg.SEED_SPACING + n.w / 2;
@@ -144,25 +143,18 @@
       return n;
     }
 
-    /** 초기 배치: 같은 ground line 위에 INITIAL_SEED_GAP(중심 간 거리) 간격으로 나란히. 고정 column/lane 이 아니라 "초기 위치"일 뿐이다. */
+    /** 초기 배치: 같은 ground line 위에 INITIAL_SEED_GAP(중심 간 거리) 간격으로 나란히. 고정 column/lane 이 아니라 "초기 위치"일 뿐이다.
+     *  s.intro = { id, text } 가 있으면 root 는 문장 없는 anchor 가 되고, 그 아래 첫 문장이 일반 child node(depth 1, dx 0, level 1)로 만들어진다 (solver 없이 초기 배치). */
     _createSeeds(list) {
       const n = list.length, gap = this.cfg.INITIAL_SEED_GAP;
-      list.forEach((s, i) => this.addSeed({ id: s.id, name: s.name, text: seedText(s), dx: Math.round((i - (n - 1) / 2) * gap) }));
-    }
-
-    /**
-     * 저장된 TREE 의 SEED 문장을 SEED metadata(seedSentence) 에 맞춘다. 저장 데이터의 root text 는 그 시점의 값이라, 문장이 바뀌어도 불러올 때마다 여기서 다시 맞춘다.
-     * root 의 text → 줄바꿈 / w / h 만 다시 계산한다 (dx / level 등 저장된 위치 값은 그대로, 파생 좌표는 recompute 가 다시 만든다).
-     */
-    applySeedTexts(list) {
-      let changed = false;
-      for (const s of list || []) {
-        const n = this.nodes.get(s.id), text = seedText(s);
-        if (!n || n.parentId !== null || n.text === text) continue;
-        n.text = text; this._layoutText(n); changed = true;
-      }
-      if (changed) this.recompute();
-      return changed;
+      list.forEach((s, i) => {
+        const root = this.addSeed({ id: s.id, name: s.name, text: s.intro ? '' : s.name, dx: Math.round((i - (n - 1) / 2) * gap) });
+        if (!s.intro) return;
+        const savedId = this._nextId, c = this._newNode(root.id, { text: s.intro.text || '' });
+        this.nodes.delete(c.id); this._nextId = savedId; c.id = s.intro.id; this.nodes.set(c.id, c);
+        root.children.push(c.id);
+        this.recompute();
+      });
     }
 
     /** 노드가 속한 TREE 의 root(SEED) id */

@@ -84,14 +84,14 @@
     const selRoot = tree.rootOf(selectedNodeId);
     const seedName = (rid) => { const s = o.seeds && o.seeds[rid]; const r = tree.nodes.get(rid); return s && s.name ? s.name : (r && (r.name || r.text)) || rid; };
 
-    // 후보: 삭제되지 않은 문장 node. SEED(parentId 없음) 와 선택 문장 자신은 제외. 새 문장은 아직 tree 에 없으므로 후보가 아니다.
+    // 후보: 삭제되지 않은 문장 node (첫 문장 intro 포함). SEED root(parentId 없음) 와 선택 문장 자신, 비어 있는 문장은 제외. 새 문장은 아직 tree 에 없으므로 후보가 아니다.
     const cands = [];
-    for (const n of tree.nodes.values()) if (!n.deleted && n.parentId && n.id !== selectedNodeId) cands.push({ n, tokens: tokenize(n.text) });
+    for (const n of tree.nodes.values()) if (!n.deleted && n.parentId && n.text.trim() && n.id !== selectedNodeId) cands.push({ n, tokens: tokenize(n.text) });
     const N = cands.length || 1, df = new Map();
     const docs = cands.map((c) => { c.f = features(c.tokens); for (const k of c.f.keys()) df.set(k, (df.get(k) || 0) + 1); return c; });
     const idf = (k) => Math.log(1 + N / (1 + (df.get(k) || 0)));
 
-    const qTokens = tokenize((sel.parentId ? sel.text : '') + ' ' + (newSentence || '')), qf = features(qTokens);
+    const qTokens = tokenize(sel.text + ' ' + (newSentence || '')), qf = features(qTokens);
     const norm = (f) => { let s = 0; for (const [k, w] of f) s += (w * idf(k)) ** 2; return Math.sqrt(s); };
     const qn = norm(qf);
 
@@ -128,7 +128,7 @@
     return na && nb ? (dot / (na * nb)) * 100 : 0;
   }
   /** tree 의 살아 있는 문장 node(SEED 제외) 전체 text — idf 말뭉치용 */
-  function corpusOf(tree) { const out = []; for (const n of tree.nodes.values()) if (!n.deleted && n.parentId) out.push(n.text); return out; }
+  function corpusOf(tree) { const out = []; for (const n of tree.nodes.values()) if (!n.deleted && n.parentId && n.text.trim()) out.push(n.text); return out; }
 
   // ── context progression (실험): 인접 문장 A→B 에 방향성 있는 작은 bonus / penalty. 모든 값과 marker 는 config CONTEXT 에서 온다 ──
   //   connectionScore(A→B) = semanticScore + contextProgressionScore(A→B) − redundancyPenalty
@@ -294,7 +294,7 @@
    *  selected / new 와 같은 text 는 항상 제외 (new 원본이 이미 tree 에 있어도 자기복제가 related 로 들어오지 않는다). near duplicate 값은 config NEAR_DUPLICATE_* */
   function findDiverseRelated(o) {
     let candidates = findRelatedSentences({ tree: o.tree, selectedNodeId: o.selectedNodeId, newSentence: o.newSentence, limit: Infinity, seeds: o.seeds });
-    const sel = o.tree.nodes.get(o.selectedNodeId), idf = makeIdf(corpusOf(o.tree)), selectedText = sel && sel.parentId ? sel.text : '';
+    const sel = o.tree.nodes.get(o.selectedNodeId), idf = makeIdf(corpusOf(o.tree)), selectedText = sel ? sel.text : '';
     if (o.relation && o.relation.ENABLED !== false && o.context) {
       candidates = candidates.slice(0, o.relation.POOL_SIZE || candidates.length)   // 1단계: semantic(+구조 bonus) 상위 후보군 (이미 score 내림차순)
         .map((c) => Object.assign({}, c, relationFor(c, [['new', o.newSentence], ['selected', selectedText]], idf, o.relation, o.context)));   // 2단계 입력: relationScore
