@@ -72,6 +72,7 @@
     return repo.save(tree.toJSON()).then((st) => {
       if (st === 'conflict') onVersionConflict();
       else if (st === 'offline') { unsavedLocal = true; setOffline(true); }
+      else if (st === 'rejected') { reloadFromServer(true); notice.show(CFG.UI_TEXT.CONTENT_REJECTED); }   // 서버의 표현 필터(422 content-rejected): 저장 안 된 문장은 되돌린다
       else if (st === 'invalid') { reloadFromServer(true); notice.show(CFG.UI_TEXT.TEXT_TOO_LONG); }   // 서버가 길이 검증으로 거절: 저장 안 된 문장은 되돌린다 (offline 아님)
       else if (st === 'unauthorized' || st === 'forbidden') { reloadFromServer(true); notice.show(st === 'unauthorized' ? CFG.UI_TEXT.TOKEN_INVALID : CFG.UI_TEXT.NO_WRITE_PERMISSION); }   // 서버 장애가 아니다: 저장 안 된 문장은 서버 TREE 로 되돌리고 권한 안내만 한다
       return st;
@@ -121,6 +122,8 @@
   async function refreshRole() { applyRole(await Auth.fetchRole(authRole)); }
   svg.classList.toggle('viewer', !canInteract);
   /** 문장 작성 권한까지 확인 (서버 연결 + 이 기기의 token). 연결 문제는 기존대로 offline 처리하고, 권한 문제(token 없음 / 틀림)는 안내만 한다 — '태양빛을 모으는 중…' 이 아니다. */
+  const ContentFilter = window.PlantTreeContentFilter;
+  const contentBlocked = (text, name) => !labMode && !(ContentFilter.checkContent(text).ok && ContentFilter.checkContent(name).ok);   // 메인 화면에서 쓰는 새 문장 = 참여자 입력: role(participant / admin / auth-off)과 무관하게 항상 검사. Layout Lab(admin.html iframe)만 예외. 서버가 최종 검사 — 이건 요청 전 안내용
   async function ensureCanWrite(showNotice) {
     if (!(await ensureOnline())) return false;
     if (!isDefaultVariant) return true;
@@ -535,7 +538,8 @@
     try { if (!(await ensureCanWrite(true))) return; } finally { saving = false; }   // 실패하면 창/입력 유지, 저장만 막힘
     const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
     if (!text) { $('#ed-text').focus(); return; }
-    if (tooLong(text)) { updateCount(); notice.show(CFG.UI_TEXT.TEXT_TOO_LONG); return; }   // 저장 버튼에서도 다시 검증 (창 / 입력 유지)
+    if (tooLong(text)) { dlg.close(); notice.show(CFG.UI_TEXT.TEXT_TOO_LONG); return; }   // 저장 버튼에서도 다시 검증. 안내(.notice)는 showModal 된 editor 뒤에 가려지므로 content-rejected 와 같이 editor 를 먼저 닫는다 (저장 안 함 / TREE 변경 없음)
+    if (contentBlocked(text, name)) { dlg.close(); notice.show(CFG.UI_TEXT.CONTENT_REJECTED); return; }   // 표현 필터: 저장 안 함 / TREE 변경 없음. 안내(.notice)는 일반 fixed 요소라 showModal 된 editor 뒤에 가려지므로 editor 를 먼저 닫는다 (서버 422 content-rejected 는 editor 를 이미 닫은 뒤라 같은 모양). 다시 열면 입력은 기존대로 비워진다
     dlg.close();
     let comp = null;   // composition 은 새 문장이 tree 에 들어가기 전의 tree 로 계산한다 (read-only). 실패하면 출력만 건너뛴다
     try { comp = composeFor(editing, text, name); } catch (e) { console.warn('[print] composition failed', e); }

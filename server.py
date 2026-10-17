@@ -53,6 +53,8 @@ from urllib.parse import unquote
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+from content_filter import check_content   # participant 입력 욕설 · 비하 · 혐오 표현 필터 (규칙은 src/content-filter.js 와 공유)
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB = os.path.join(ROOT, "data", "plant-tree.db")   # 프로젝트 폴더 기준 상대 위치 (컴퓨터/경로에 의존하지 않는다)
 MAX_BODY = 25 * 1024 * 1024
@@ -218,6 +220,7 @@ MIN_TOKEN_LEN = 8
 MAX_SENTENCE_LEN, MAX_NAME_LEN = 2000, 200
 MAX_PARTICIPANT_SENTENCE_LEN = 120   # participant 가 새로 쓰는 문장만 (admin 은 MAX_SENTENCE_LEN). 글자 수 = Unicode code point
 REASON_TEXT_TOO_LONG = "sentence text too long"
+REASON_CONTENT_REJECTED = "content-rejected"   # participant 새 문장 / displayName 이 내용 필터에 걸림 (422). admin 에는 적용하지 않는다
 
 
 class Auth:
@@ -278,6 +281,21 @@ INTRO_PREFIX = "intro-"    # SEED 의 첫 문장 node id 규칙 (src/seeds.js in
 def _is_intro(n, roots):
     """SEED 첫 문장 node: id 가 intro- 로 시작하는 root 의 child. (participant 가 새 문장으로 쓸 수 없다)"""
     return isinstance(n.get("id"), str) and n["id"].startswith(INTRO_PREFIX) and n.get("parentId") in roots
+
+
+def validate_new_sentence_content(old, new):
+    """participant 이외(admin token / 인증 꺼짐) 의 PUT 용. 메인 화면에서 쓰는 새 문장 = 참여자 입력이므로, 이 PUT 이 새로 만든 문장(= 기존 TREE 에 없던 non-root / non-intro node)의 text / name 만 표현 필터를 본다.
+    기존 문장의 수정 / 삭제 (admin.html 관리 기능) 는 새 node 가 없으므로 대상이 아니다 → 권한(role)이 아니라 '요청 종류(새 문장 생성 vs 관리 편집)' 기준. → 거절 사유(str) | None"""
+    if not (isinstance(new, dict) and isinstance(new.get("nodes"), list) and isinstance(new.get("roots"), list)):
+        return None
+    old_ids = {n.get("id") for n in (old or {}).get("nodes", []) if isinstance(n, dict)}
+    for n in new["nodes"]:
+        if not isinstance(n, dict) or n.get("id") in old_ids or n.get("parentId") is None or _is_intro(n, new["roots"]) or bool(n.get("deleted")):
+            continue
+        text, name = n.get("text"), n.get("name")
+        if (isinstance(text, str) and not check_content(text)["ok"]) or (isinstance(name, str) and not check_content(name)["ok"]):
+            return REASON_CONTENT_REJECTED
+    return None
 
 
 def validate_participant_change(old, new):
@@ -349,6 +367,8 @@ def validate_participant_change(old, new):
         return REASON_TEXT_TOO_LONG
     if not isinstance(n.get("name", ""), str) or len(n.get("name") or "") > MAX_NAME_LEN:
         return "invalid name"
+    if not check_content(n["text"])["ok"] or not check_content(n.get("name") or "")["ok"]:   # 길이 / 형식 검증 뒤: 표현 필터 (participant 만 — admin 은 이 함수를 거치지 않는다)
+        return REASON_CONTENT_REJECTED
     if old:
         if not _is_int(n.get("seq")) or any(_is_int(o.get("seq")) and n["seq"] <= o["seq"] for o in old_nodes.values()):
             return "new sentence seq must be greater than existing ones"
@@ -750,7 +770,7 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
             if not (isinstance(tree, dict) and isinstance(tree.get("nodes"), list) and isinstance(tree.get("roots"), list)):
                 return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "tree must be a PlantTree JSON object"})
             try:
-                status, version, updated_at = put_tree_state(db_path, base, tree, validate_participant_change if role == "participant" else None)
+                status, version, updated_at = put_tree_state(db_path, base, tree, validate_participant_change if role == "participant" else validate_new_sentence_content)
             except sqlite3.Error as e:
                 return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
             if status == "conflict":
@@ -758,6 +778,9 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
             if status == "forbidden" and version == REASON_TEXT_TOO_LONG:   # 권한 문제도 충돌도 서버 장애도 아닌 입력 검증 오류 (422)
                 log("participant write rejected: %s" % version)
                 return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"ok": False, "reason": "validation", "error": "sentence must be at most %d characters" % MAX_PARTICIPANT_SENTENCE_LEN})
+            if status == "forbidden" and version == REASON_CONTENT_REJECTED:   # 표현 필터 (422, TREE / DB 는 그대로). 문장 내용은 log 에 남기지 않는다
+                log("%s write rejected: %s" % (role or "open", version))
+                return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"ok": False, "reason": "validation", "error": REASON_CONTENT_REJECTED})
             if status == "forbidden":     # participant 가 허용되지 않은 변경 (기존 문장 수정 / 삭제 / 교체 …) — 서버 데이터는 그대로
                 log("participant write rejected: %s" % version)
                 return self._json(HTTPStatus.FORBIDDEN, {"ok": False, "reason": "forbidden", "error": "participant may only add one new sentence: %s" % version})

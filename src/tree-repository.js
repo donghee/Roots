@@ -80,7 +80,7 @@
       } catch (e) { return { online: false, version: null }; }
     }
 
-    /** 저장. 절대 throw 하지 않는다. → 'saved' | 'conflict' | 'unauthorized'(401) | 'forbidden'(403) | 'invalid'(422) | 'offline' | 'local' (서버 미사용) */
+    /** 저장. 절대 throw 하지 않는다. → 'saved' | 'conflict' | 'unauthorized'(401) | 'forbidden'(403) | 'invalid'(422) | 'rejected'(422 content-rejected) | 'offline' | 'local' (서버 미사용) */
     function save(tree) {
       if (!enabled) { writeLocal(tree); return Promise.resolve('local'); }
       if (strict) { if (version === null) return Promise.resolve('offline'); } else { writeLocal(tree); if (version === null) return Promise.resolve('local'); }
@@ -92,7 +92,8 @@
           if (r.status === 409) { stale = true; return 'conflict'; }
           if (r.status === 401) return 'unauthorized';
           if (r.status === 403) return 'forbidden';
-          if (r.status === 422) return 'invalid';   // 입력 검증 오류 (예: participant 문장 120자 초과) — 서버 장애('offline')도 충돌도 아니다
+          if (r.status === 422) return r.json && r.json.error === 'content-rejected' ? 'rejected' : 'invalid';   // 'rejected' = 표현 필터(content-rejected), 'invalid' = 길이 등 그 밖의 검증 오류
+          // 둘 다 입력 검증 오류 (예: 120자 초과 / 금칙 표현) — 서버 장애('offline')도 충돌도 아니다
           return 'offline';
         } catch (e) { return 'offline'; }
       };

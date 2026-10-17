@@ -244,6 +244,7 @@
       SAVE_PRINT_FAILED: ['출력 파일을 저장하지 못했습니다.'],
       SAVE_PRINT_OK: '출력 기록을 저장했습니다',
       NO_WRITE_PERMISSION: ['이 기기에서는 문장을 작성할 수 없습니다.'],   // 작성 token 이 없는 기기 (viewer): TREE 보기만 가능
+      CONTENT_REJECTED: ['사용할 수 없는 표현이 포함되어 있습니다.', '문장을 다시 확인해 주세요.'],   // participant 새 문장 / 이름이 내용 필터(src/content-filter.js)에 걸림. 문구는 여기서만 바꾼다
       TEXT_TOO_LONG: ['문장은 120자까지 쓸 수 있습니다.'],   // participant 새 문장 최대 길이 (PARTICIPANT_TEXT_MAX) 초과
       TOKEN_INVALID: ['작성 권한을 확인하지 못했습니다.', '관리자에게 문의해 주세요.'],   // token 이 틀림 (401)
       PRINT_FAILED: ['출력하지 못했습니다.', '문장은 저장되었습니다.'],   // 자동 출력 실패 (TREE / 출력 기록은 그대로)
