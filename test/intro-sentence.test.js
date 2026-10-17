@@ -103,4 +103,66 @@ test('participant 화면(정적): SEED root 클릭은 작성 UI 를 열지 않�
   assert.ok(/svg\.viewer \.node:not\(\.seed\) \{ pointer-events: none/.test(rd('index.html')), 'viewer 는 intro 클릭 없음');
 });
 
+test('intro 정책: reset 은 현재 text 유지 + 하위 문장만 삭제, 삭제 보호, 사라진 intro 만 복구 (기존 text 불변)', () => {
+  const app = rd('src/app.js');
+  assert.ok(/newTree\(prev\)|newTree = \(prev\)/.test(app) && /introTextOf/.test(app), 'newTree 는 현재 intro text 를 읽는다');
+  assert.ok(/newTree\(A\.tree\)/.test(rd('src/layout-lab.js')), 'Lab 초기화는 현재 tree 를 넘긴다');
+  const t = mk(); t.protect(Seeds.SEEDS.map((x) => Seeds.introId(x.id)));
+  t.editNode('intro-ragweed', { text: '관리자가 쓴 첫 문장' }); t.addChild('intro-ragweed', { text: '하위 문장' });
+  assert.strictEqual(t.deleteNode('intro-ragweed').reason, 'intro');
+  assert.strictEqual(t.ensureIntro('seed-ragweed', 'intro-ragweed', '덮어쓰면 안 됨'), false);
+  assert.strictEqual(t.nodes.get('intro-ragweed').text, '관리자가 쓴 첫 문장');
+  const json = t.toJSON(); json.nodes = json.nodes.filter((d) => d.id !== 'intro-solidago');
+  json.nodes.forEach((d) => { if (d.parentId === 'seed-solidago') d.parentId = null; });   // (children 은 fromJSON 이 parentId 로 다시 만든다)
+  const r = PlantTree.fromJSON(json, { nodeMode: 'measured' }); r.nodes.get('seed-solidago').children = [];
+  assert.strictEqual(r.ensureIntro('seed-solidago', 'intro-solidago', Seeds.INITIAL_INTRO_TEXT['solidago'] || ''), true);
+  assert.ok(r.nodes.get('intro-solidago') && r.nodes.get('seed-solidago').children[0] === 'intro-solidago');
+});
+
+const TEXTS = { 'seed-ragweed': 'A', 'seed-humulus': 'B', 'seed-paulownia': 'C', 'seed-solidago': '', 'seed-paspalum': '' };
+const introSeeds = () => Seeds.SEEDS.map((s) => Object.assign({}, s, { intro: { id: Seeds.introId(s.id), text: TEXTS[s.id] } }));
+const checkIntros = (t, label) => {
+  assert.strictEqual(t.roots.length, 5, label);
+  for (const r of t.roots) {
+    const intro = t.nodes.get(Seeds.introId(r));
+    assert.ok(intro && !intro.deleted, label + ': ' + r + ' intro 존재');
+    assert.strictEqual(intro.text, TEXTS[r], label + ': ' + r + ' text 유지');
+    assert.deepStrictEqual(t.nodes.get(r).children, [intro.id], label + ': SEED 의 child 는 intro 하나뿐');
+  }
+};
+const lab = rd('src/layout-lab.js');
+const parentFor = (t, id) => { const n = t.nodes.get(id); return n && !n.parentId ? Seeds.introId(id) : id; };   // layout-lab.js 의 parentFor 와 같은 규칙
+
+test('Layout Lab: 빈 intro(양미역취 / 털물참새피)도 node 가 존재하고, add 경로(SEED 자식 / 중간 / 랜덤)가 모두 intro 5개를 유지한다', () => {
+  assert.ok(/const parentFor/.test(lab) && /const requireIntros/.test(lab), 'Lab 이 공통 helper 를 쓴다');
+  assert.ok((lab.match(/requireIntros\(\)/g) || []).length >= 3, 'addMany / seed-child / random 이 add 직전에 ensure');
+  const t = new PlantTree({ nodeMode: 'measured', solver: 'repair', seeds: introSeeds() }); t.protect(Seeds.SEEDS.map((x) => Seeds.introId(x.id)));
+  assert.strictEqual(t.nodes.size, 10); checkIntros(t, '초기');
+  const add = (pid, i) => t.addChild(parentFor(t, pid), { text: '추가 ' + i, name: '' });
+  for (const r of t.roots) add(r, 0);
+  for (let i = 0; i < 40; i++) { const ids = t.solid.map((x) => x.id); add(ids[(i * 7) % ids.length], i); }
+  for (const r of t.roots) { assert.strictEqual(t.nodes.get(r).children.length, 1, 'root 에 직접 달린 문장 없음: ' + r); assert.strictEqual(t.nodes.get(Seeds.introId(r)).text, TEXTS[r]); }
+  const j = PlantTree.fromJSON(JSON.parse(JSON.stringify(t.toJSON())), { nodeMode: 'measured', solver: 'repair' });
+  assert.strictEqual(j.nodes.get('intro-solidago').text, ''); assert.strictEqual(j.nodes.get('intro-paspalum').text, '');
+});
+
+test('Layout Lab: 테스트 문장 문장 fixture (SEED 3개 × 25) = 처음부터 5 root + 5 intro 위에 배치 (intro text 유지, 충돌 없음)', () => {
+  const { buildFixture } = require('../src/test-fixture.js');
+  const fx = buildFixture({ nodeMode: 'measured', intros: true, introTexts: TEXTS });
+  const t = fx.tree;
+  assert.strictEqual(fx.stats.total, 75, 'intro 는 문장 수에 넣지 않는다'); assert.strictEqual(fx.stats.conflicts, 0); assert.strictEqual(fx.stats.structural, 0);
+  for (const r of t.roots) { const intro = t.nodes.get(Seeds.introId(r)); assert.ok(intro, r); assert.strictEqual(intro.text, TEXTS[r]); assert.strictEqual(intro.parentId, r); assert.strictEqual(t.nodes.get(r).children.length, 1); }
+  assert.strictEqual(t.roots.length, 5);
+  assert.ok(t.addChild('intro-solidago', { text: '양미역취 첫 문장 아래', name: '' }).node);
+  assert.strictEqual(buildFixture({ nodeMode: 'measured' }).tree.nodes.get('intro-ragweed'), undefined, '기본값(intros 없음)은 기존 fixture 그대로');
+});
+
+test('Layout Lab: 초기화 = 현재(admin 입력) text 유지 + 5 root + 5 intro 만 (빈 text 포함)', () => {
+  const t = new PlantTree({ nodeMode: 'measured', solver: 'repair', seeds: introSeeds() });
+  t.addChild('intro-ragweed', { text: '하위' });
+  const introTextOf = (prev, id) => { const n = prev && prev.nodes.get(Seeds.introId(id)); return n ? n.text : (Seeds.INITIAL_INTRO_TEXT[id] || ''); };   // app.js 와 같은 규칙
+  const r = new PlantTree({ nodeMode: 'measured', solver: 'repair', seeds: Seeds.SEEDS.map((x) => Object.assign({}, x, { intro: { id: Seeds.introId(x.id), text: introTextOf(t, x.id) } })) });
+  assert.strictEqual(r.nodes.size, 10); checkIntros(r, '초기화');
+});
+
 console.log(passed + ' passed');

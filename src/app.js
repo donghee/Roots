@@ -39,9 +39,13 @@
     }
     return w;
   };
-  const newTree = () => new PlantTree({ measure, nodeMode: NODE_MODE, solver: SOLVER, seeds: Seeds.SEEDS.map((x) => Object.assign({}, x, { intro: { id: Seeds.introId(x.id), text: Seeds.INITIAL_INTRO_TEXT[x.id] || '' } })) });   // SEED 5개 (id/name 은 src/seeds.js) + 각 SEED 의 첫 문장 intro node (초기 text 는 TREE 를 처음 만들 때만 쓴다)
-
-  // ── 상태 ──────────────────────────────────────────────────────
+  /** prev(현재 TREE)가 있으면 intro 의 현재 text 를 그대로 가져온다. INITIAL_INTRO_TEXT 는 intro node 가 아예 없을 때의 초기 fallback 일 뿐이다. */
+  const introTextOf = (prev, seedId) => { const n = prev && prev.nodes.get(Seeds.introId(seedId)); return n ? n.text : (Seeds.INITIAL_INTRO_TEXT[seedId] || ''); };
+  const introTextsOf = (prev) => Object.fromEntries(Seeds.SEEDS.map((x) => [x.id, introTextOf(prev, x.id)]));   // 현재 intro text 전부 (빈 문자열 포함)
+  const protectIntros = (t) => { t.protect(Seeds.SEEDS.map((x) => Seeds.introId(x.id))); return t; };
+  const newTree = (prev) => protectIntros(new PlantTree({ measure, nodeMode: NODE_MODE, solver: SOLVER, seeds: Seeds.SEEDS.map((x) => Object.assign({}, x, { intro: { id: Seeds.introId(x.id), text: introTextOf(prev, x.id) } })) }));   // SEED 5개 + 각 SEED 의 intro node. 초기화: newTree(현재 tree) = SEED root + intro(현재 text 유지)만 남기고 나머지 문장은 지운다
+  /** 불러온 TREE 에서 사라진 intro node 만 복구한다 (있으면 text 를 절대 건드리지 않는다). */
+  const ensureIntros = (t) => { for (const x of Seeds.SEEDS) t.ensureIntro(x.id, Seeds.introId(x.id), Seeds.INITIAL_INTRO_TEXT[x.id] || ''); return protectIntros(t); };
   let tree = newTree();   // 서버/localStorage 에서 불러오기 전까지의 임시 값 (boot() 가 교체한다)
   let targetId = tree.roots[0];
   let lastReport = null, movedIds = new Set(), freshIds = new Set(), lastAdded = [];
@@ -55,9 +59,14 @@
   const repo = window.PlantTreeRepository.createRepository({ storage: localStorage, storageKey: STORAGE_KEY, serverEnabled: isDefaultVariant, strictOffline: true, getToken: () => Auth.getToken(authRole) });   // strictOffline: 서버가 확인한 TREE 만 localStorage(cache)에 쓴다
   let booted = false, conflictPending = false;
   // ── 화면 표시 배율 (visual only): #world 에 CSS zoom 을 건다. world(data) 좌표 / layout / 저장 데이터는 그대로이고, 화면 폭 / 스크롤 위치만 world 단위(viewScale 로 나눔)로 환산해 쓴다. Layout Lab 은 1 ──
-  const viewScale = labMode ? 1 : CFG.VIEW_SCALE;
+  //  scale 은 CSS viewport 폭 기준 (src/viewport.js responsiveScale). 모든 role 공통 — 권한별 차이 없음. 창 크기 변경 후에는 아래 resize 핸들러(debounce)가 다시 계산한다.
+  //  finalScale = baseScale × userZoom. baseScale = CSS viewport 폭 기준 (src/viewport.js responsiveScale, 모든 role 공통), userZoom = + / − 버튼 (새로고침하면 1). 창 크기가 바뀌어도 userZoom 은 유지된다.
+  const calcBaseScale = () => Viewport.responsiveScale(window.innerWidth, CFG.VIEW_SCALE, CFG.VIEW_SCALE_BASE_WIDTH);
+  let userZoom = 1;
+  const calcViewScale = () => labMode ? 1 : calcBaseScale() * userZoom;
+  let viewScale = calcViewScale();
   $('#world').style.zoom = viewScale;
-  const parseTree = (json) => { try { if (!json) return null; const t = PlantTree.fromJSON(json, { measure, nodeMode: NODE_MODE, solver: SOLVER }); return t; } catch (e) { return null; } };
+  const parseTree = (json) => { try { if (!json) return null; const t = PlantTree.fromJSON(json, { measure, nodeMode: NODE_MODE, solver: SOLVER }); return ensureIntros(t); } catch (e) { return null; } };
   function save() {   // → Promise<'saved'|'conflict'|'offline'|'local'> (booted 전이면 undefined)
     if (!booted) return undefined;
     return repo.save(tree.toJSON()).then((st) => {
@@ -206,7 +215,7 @@
 
   function render() { if (anim) { draw(false); return; } draw(true); }   // 애니메이션 중 다시 그리기 요청(선택 변경/resize)은 현재 프레임을 유지
 
-  const isBlank = (n) => !!n.parentId && !String(n.text).trim();   // 빈 문장 node (admin 입력 대기 중인 intro): 그리지 않고 클릭도 없다
+  const isBlank = (n) => !labMode && !!n.parentId && !String(n.text).trim();   // 빈 문장 node (admin 입력 대기 중인 intro): participant 화면에서는 그리지 않고 클릭도 없다. Layout Lab 은 node 가 있는지 보여야 하므로 placeholder 로 그린다
 
   function draw(withPanel) {
     if (!anim) tree.recompute();
@@ -269,8 +278,9 @@
       let g = `<g class="${cls}" data-id="${n.id}"${op < 1 ? ` opacity="${op.toFixed(3)}"` : ''} transform="translate(${X(pos[0] - n.w / 2)},${Y(pos[1] + n.h)})">` +
         `<g class="sway-node" style="${Sway.nodeStyle(Sway.nodeParams(n.id, n.y / Math.max(treeH.get(rn), 1), SW))}">` +   // 글씨 + 시각 요소를 한 묶음으로 (sway 는 이 묶음에만 걸린다; 바깥 g 의 transform 속성은 그대로)
         `<rect class="hit${dbg ? ' dbg' : ''}" width="${n.w}" height="${n.h}"/>`;
-      n.lines.forEach((ln, i) => {
-        g += `<text class="t" font-weight="${n.fontWeight}" x="${n.w / 2}" y="${CFG.NODE_PAD + CFG.LINE_HEIGHT * (i + 0.5)}">${esc(ln)}</text>`;
+      const blankLab = labMode && !String(n.text).trim();   // Lab 전용: 빈 intro 의 placeholder
+      (blankLab ? ['(빈 첫 문장)'] : n.lines).forEach((ln, i) => {
+        g += `<text class="t"${blankLab ? ' opacity="0.4"' : ''} font-weight="${n.fontWeight}" x="${n.w / 2}" y="${CFG.NODE_PAD + CFG.LINE_HEIGHT * (i + 0.5)}">${esc(ln)}</text>`;
       });
       bufN.set(rn, bufN.get(rn) + g + '</g></g>');
     }
@@ -343,7 +353,30 @@
   }
   renderServerIndicator({ usage: null });
 
-  window.addEventListener('resize', () => { render(); });   // 가로선 폭 = 보이는 화면 폭
+  /** scale 이 바뀌면 zoom 만 갱신하고(TREE 데이터 / 좌표는 그대로) 화면 중심의 world 위치를 유지한다. 바닥(SEED)을 보고 있었다면 바닥에 붙어 있는다 */
+  function applyViewScale() {
+    const next = calcViewScale();
+    if (next === viewScale) { render(); return; }   // 폭만 변함: 가로선 폭 = 보이는 화면 폭
+    const cw = viewport.clientWidth, ch = viewport.clientHeight;
+    const cx = (viewport.scrollLeft + cw / 2) / viewScale, cy = (viewport.scrollTop + ch / 2) / viewScale;
+    const atBottom = viewport.scrollHeight - viewport.scrollTop - ch < 2, fromBottom = (viewport.scrollHeight - viewport.scrollTop - ch) / viewScale;
+    viewScale = next; $('#world').style.zoom = viewScale;
+    render();
+    viewport.scrollLeft = cx * viewScale - cw / 2;
+    viewport.scrollTop = atBottom ? viewport.scrollHeight : cy * viewScale - ch / 2;
+  }
+  // ── 화면 zoom 컨트롤 (+ / −): userZoom 만 바꾼다. TREE 데이터 / layout / solver 와 무관 ──
+  const zoomEl = $('#zoom-control');
+  if (labMode) zoomEl.remove();
+  else {
+    const Z = CFG.VIEW_ZOOM, zin = $('#zoom-in'), zout = $('#zoom-out'), EPS = 1e-9;
+    const syncZoomButtons = () => { zin.disabled = userZoom >= Z.MAX - EPS; zout.disabled = userZoom <= Z.MIN + EPS; };
+    const stepZoom = (f) => { userZoom = Math.min(Z.MAX, Math.max(Z.MIN, userZoom * f)); syncZoomButtons(); applyViewScale(); };
+    zin.addEventListener('click', () => stepZoom(Z.STEP)); zout.addEventListener('click', () => stepZoom(1 / Z.STEP));
+    syncZoomButtons();
+  }
+  let resizeTimer = null;
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(applyViewScale, CFG.VIEW_SCALE_RESIZE_DEBOUNCE_MS); });   // fullscreen 전환도 resize 로 들어온다
 
   /** 명시적인 사용자 동작(“SEED로 이동”)에서만 호출한다. 자동 호출 금지. */
   function scrollToSeed(seedId) {
@@ -403,13 +436,15 @@
   { const root = document.documentElement.style, P = CFG.PRINT;   // 출력 임시값은 config PRINT 한 곳 → CSS 변수
     root.setProperty('--seed-hover-scale', CFG.SEED_HOVER_SCALE); root.setProperty('--seed-hover-ms', CFG.SEED_HOVER_TRANSITION_MS + 'ms');
     root.setProperty('--print-width-mm', P.PAPER_WIDTH_MM); root.setProperty('--print-padding-x-mm', P.PADDING_X_MM); root.setProperty('--print-padding-y-mm', P.PADDING_Y_MM);
-    root.setProperty('--print-title-size-mm', P.TITLE_SIZE_MM); root.setProperty('--print-title-weight', P.TITLE_WEIGHT); root.setProperty('--print-title-line-height', P.TITLE_LINE_HEIGHT);
-    root.setProperty('--print-body-size-mm', P.BODY_SIZE_MM); root.setProperty('--print-body-line-height', P.BODY_LINE_HEIGHT);
-    root.setProperty('--print-image-max-height-mm', P.IMAGE_MAX_HEIGHT_MM); root.setProperty('--print-gap-title-image-mm', P.GAP_TITLE_IMAGE_MM);
+    root.setProperty('--print-caption-size-mm', P.CAPTION_SIZE_MM); root.setProperty('--print-caption-weight', P.CAPTION_WEIGHT); root.setProperty('--print-caption-line-height', P.CAPTION_LINE_HEIGHT); root.setProperty('--print-gap-caption-image-mm', P.GAP_CAPTION_IMAGE_MM); root.setProperty('--print-credit-size-mm', P.CREDIT_SIZE_MM); root.setProperty('--print-gap-image-credit-mm', P.GAP_IMAGE_CREDIT_MM);
+    root.setProperty('--print-padding-bottom-mm', P.PADDING_BOTTOM_MM); root.setProperty('--print-image-width-mm', P.IMAGE_WIDTH_MM);
+    root.setProperty('--print-body-size-mm', P.BODY_SIZE_MM); root.setProperty('--print-body-weight', P.BODY_WEIGHT); root.setProperty('--print-body-line-height', P.BODY_LINE_HEIGHT);
+    root.setProperty('--print-attribution-weight', P.ATTRIBUTION_WEIGHT); root.setProperty('--print-gap-footer-mm', P.GAP_FOOTER_MM);
+    root.setProperty('--print-footer-size-mm', P.FOOTER_SIZE_MM); root.setProperty('--print-footer-weight', P.FOOTER_WEIGHT); root.setProperty('--print-footer-line-height', P.FOOTER_LINE_HEIGHT);
     root.setProperty('--print-gap-image-body-mm', P.GAP_IMAGE_BODY_MM); root.setProperty('--print-gap-sentence-mm', P.GAP_SENTENCE_MM);
     root.setProperty('--print-gap-body-attribution-mm', P.GAP_BODY_ATTRIBUTION_MM); root.setProperty('--print-attribution-size-mm', P.ATTRIBUTION_SIZE_MM);
     root.setProperty('--print-attribution-line-height', P.ATTRIBUTION_LINE_HEIGHT); root.setProperty('--print-attribution-color', P.ATTRIBUTION_COLOR);
-    $('#print-sheet').style.fontFamily = NODE_FONT_FAMILY; }
+    $('#print-sheet').style.fontFamily = NODE_FONT_FAMILY; $('#ps-attr').style.fontFamily = CFG.FONT_FAMILY; $('#ps-caption').style.fontFamily = CFG.FONT_FAMILY; $('#ps-credit').style.fontFamily = CFG.FONT_FAMILY; $('#ps-foot').style.fontFamily = CFG.NODE_FONT_STACKS.myungjo; $('#ps-foot').textContent = P.FOOTER_TEXT; }   // 출처 = drawer 와 같은 고딕(FONT_FAMILY), 맨 아래 문구 = 명조
 
   // 출력 미리보기 (구현은 유지; participant 팝업의 접근 버튼만 제거했다. 나중에 출력 흐름에서 openPrintPreview 를 연결한다)
   /** 출력 composition (read-only: tree / 저장과 무관). selectedId 문장에 text/name 을 이을 때의 출력물. 새 문장이 tree 에 들어가기 전의 tree 로 계산해야 자기 자신이 related 로 뽑히지 않는다. */
@@ -422,6 +457,9 @@
     const printData = Print.buildPrintData(out, CFG.SITE_TITLE), debugData = Print.buildDebugData(out);
     return { out, printData, debugData, record: Print.buildArchiveRecord({ out, title: CFG.SITE_TITLE, paperWidthMm: CFG.PRINT.PAPER_WIDTH_MM, archiveImageWidthPx: CFG.ARCHIVE_IMAGE_WIDTH_PX }) };
   }
+  /** 사진 위 문구 "식물 이름, 학명" (Seeds.photoCaption). 사진이 없거나 문구가 없으면 ''. 미리보기와 PNG 가 같이 쓴다 */
+  const captionOf = (pd) => (pd.plant && pd.plant.image && Seeds.byId[pd.plant.seedId] && Seeds.byId[pd.plant.seedId].photoCaption) || '';
+  const creditOf = (pd) => (pd.plant && pd.plant.image && Seeds.byId[pd.plant.seedId] && Seeds.byId[pd.plant.seedId].photoCredit) || '';   // 사진 아래 출처
   const openPrintPreview = () => {
     const text = $('#ed-text').value.trim(), name = $('#ed-name').value.trim();
     if (!text) { $('#ed-text').focus(); return; }
@@ -429,11 +467,12 @@
     const comp = composeFor(editing, text, name), out = comp.out, printData = comp.printData, debugData = comp.debugData;
     lastPrint = { printData, record: comp.record };
     // 출력 영역: printData 만 사용
-    $('#ps-title').textContent = printData.title;
     const body = $('#ps-body'); body.textContent = '';
     for (const t of printData.sentences) { const p = document.createElement('p'); p.textContent = t; body.appendChild(p); }
-    const pimg = $('#ps-plant');
-    pimg.onerror = () => { pimg.hidden = true; };
+    const cap = $('#ps-caption'), capText = captionOf(printData); cap.textContent = capText; cap.hidden = !capText;
+    const pimg = $('#ps-plant'), cred = $('#ps-credit'), credText = creditOf(printData); cred.textContent = credText; cred.hidden = !credText;
+    pimg.onload = () => { cap.hidden = !capText; cred.hidden = !credText; };
+    pimg.onerror = () => { pimg.hidden = true; cap.hidden = true; cred.hidden = true; };
     if (printData.plant && printData.plant.image) { pimg.src = printData.plant.image; pimg.alt = printData.plant.name; pimg.hidden = false; } else { pimg.removeAttribute('src'); pimg.hidden = true; }
     const attr = $('#ps-attr'); attr.textContent = printData.attributionText; attr.hidden = !printData.attributionText;   // 이름이 없으면 영역 자체를 숨긴다
     // 개발 UI: debugData + related 출처
@@ -453,10 +492,10 @@
   const blobToBase64 = (blob) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
   /** printData → PNG blob (canvas 직접 렌더링; popup screenshot 아님). widthPx = raster 폭 */
   async function renderPrintPng(pd, widthPx) {
-    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    await loadNodeFonts(4000); if (document.fonts && document.fonts.ready) await document.fonts.ready;
     const imgEl = pd.plant && pd.plant.image ? await loadImage(pd.plant.image).catch(() => null) : null;
     const mctx = document.createElement('canvas').getContext('2d');
-    const layout = PrintRender.layoutPrint(pd, { print: CFG.PRINT, widthPx, fontFamily: NODE_FONT_FAMILY,
+    const layout = PrintRender.layoutPrint(pd, { print: CFG.PRINT, widthPx, fontFamily: NODE_FONT_FAMILY, attributionFontFamily: CFG.FONT_FAMILY, footerFontFamily: CFG.NODE_FONT_STACKS.myungjo, caption: imgEl ? captionOf(pd) : '', credit: imgEl ? creditOf(pd) : '',
       measure: (t, f) => { mctx.font = f; return mctx.measureText(t).width; }, image: imgEl && { width: imgEl.naturalWidth, height: imgEl.naturalHeight } });
     const canvas = PrintRender.renderToCanvas(document.createElement('canvas'), layout, imgEl);
     const blob = await new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'));
@@ -608,14 +647,22 @@
   async function mountLab() {
     for (const f of ['src/test-sentences.js', 'src/test-fixture.js', 'src/layout-lab.js']) await loadScript(f);
     window.PlantTreeLayoutLab.mount({
-      dev, PlantTree, Seeds, measure, NODE_MODE, SOLVER, NODE_FONT, newTree, commit, cancelAnim, snapshotPositions, render, frameInitial, scrollToSeed,
+      dev, PlantTree, Seeds, measure, NODE_MODE, SOLVER, NODE_FONT, newTree, ensureIntros, introTextsOf, commit, cancelAnim, snapshotPositions, render, frameInitial, scrollToSeed,
       get tree() { return tree; }, set tree(v) { tree = v; }, get targetId() { return targetId; }, set targetId(v) { targetId = v; },
       get lastAdded() { return lastAdded; }, set lastAdded(v) { lastAdded = v; }, get lastReport() { return lastReport; }, get offline() { return offline; },
       resetView() { prevCanvas = null; frameState = null; },   // 초기화 / 불러오기 후 camera 를 다시 framing
     });
   }
 
+  /** 순바탕 웹폰트(src/fonts.css)를 쓰기 전에 받는다: canvas measureText 는 로딩 전이면 fallback(serif) 폭을 돌려주므로, 측정(layout)보다 먼저 끝나야 렌더링과 측정이 같은 폰트가 된다.
+   *  CDN 이 느리거나 실패해도 timeoutMs 뒤에는 그대로 진행한다 (문장은 serif 로 보인다). */
+  const loadNodeFonts = (timeoutMs) => {
+    if (!(document.fonts && document.fonts.load)) return Promise.resolve();
+    const all = Promise.all([400, 500, 700].map((w) => document.fonts.load(`${w} ${CFG.FONT_SIZE}px ${NODE_FONT_FAMILY}`, '가나다abc').catch(() => null)));
+    return Promise.race([all, new Promise((r) => setTimeout(r, timeoutMs))]);
+  };
   async function boot() {
+    await loadNodeFonts(4000); widthCache.clear();   // 위 let tree = newTree() 가 fallback 폰트로 잰 폭을 버린다
     await loadSeedArt();
     refreshDescriptions();
     try { const r = await repo.load(); tree = parseTree(r.tree) || newTree(); } catch (e) { tree = newTree(); }

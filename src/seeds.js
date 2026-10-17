@@ -3,6 +3,8 @@
  *  id          : 안정적인 SEED/TREE id (저장 데이터와 TREE 소속 판정의 기준)
  *  name        : 화면에 표시되는 SEED 이름 (renderer 에 하드코딩하지 않는다)
  *  image       : 이미지 경로(URL). null 이면 drawer 가 placeholder 를 보여 준다
+ *  photoCaption: 출력물 사진 위에 찍는 "식물 이름, 학명" 일반 텍스트 한 줄 (링크 없음). 없으면 표기하지 않는다
+ *  photoCredit : 출력물 사진 아래에 찍는 사진 출처 (식물 이름 제외). 없으면 표기하지 않는다
  *  seedSvg     : 씨앗 라인드로잉 SVG 경로(URL). 가로선 아래 SEED 아이콘 + 공중 씨앗에 쓰인다. null 이면 기존 generic 씨앗 아이콘을 쓰고 공중 씨앗은 나오지 않는다.
  *                SVG 파일을 바꾸면 그 식물의 모든 씨앗(가로선 아래 + 공중)이 같이 바뀐다 (경로는 이 값 한 곳)
  *  description : 설명. 지금은 placeholder
@@ -22,31 +24,41 @@
       id: 'seed-paulownia',
       name: '갯오동나무 (가칭)',
       image: './assets/plants/paulownia.png', description: PLACEHOLDER_DESCRIPTION,
+      photoCaption: '갯오동나무, Myoporum bontioides',
+      photoCredit: '©세계유산본부, 2026.',
       seedSvg: './assets/seeds/paulownia.svg',
     },
     {
       id: 'seed-humulus',
       name: '환삼덩굴',
       image: './assets/plants/humulus.png', description: PLACEHOLDER_DESCRIPTION,
+      photoCaption: '환삼덩굴, Humulus japonicus Siebold & Zucc.',
+      photoCredit: '© Yoshikazu Takahira, 2007, Wikimedia Commons, CC BY-SA 3.0.',
       seedSvg: './assets/seeds/humulus.svg',
     },
     {
       id: 'seed-ragweed',
       name: '돼지풀',
       image: './assets/plants/ragweed.png', description: PLACEHOLDER_DESCRIPTION,
+      photoCaption: '돼지풀, Ambrosia artemisiifolia L.',
+      photoCredit: '©Robert Flogaus-Faust, 2008, Wikimedia Commons, CC BY 4.0.',
       seedSvg: './assets/seeds/ragweed.svg',
     },
-    // 양미역취 / 털물참새피: 이미지는 아직 미정 (image null → drawer 가 '이미지 준비 중' placeholder). 첫 문장은 admin 이 입력한다.
+    // 양미역취 / 털물참새피: 첫 문장은 admin 이 입력한다.
     {
       id: 'seed-solidago',
       name: '양미역취',
-      image: null, description: PLACEHOLDER_DESCRIPTION,
+      image: './assets/plants/solidago.png', description: PLACEHOLDER_DESCRIPTION,
+      photoCaption: '양미역취, Solidago altissima L.',
+      photoCredit: '©DouglasGoldman, 2015, Wikimedia Commons, CC BY 4.0.',
       seedSvg: './assets/seeds/solidago.svg',
     },
     {
       id: 'seed-paspalum',
       name: '털물참새피',
-      image: null, description: PLACEHOLDER_DESCRIPTION,
+      image: './assets/plants/paspalum.png', description: PLACEHOLDER_DESCRIPTION,
+      photoCaption: '털물참새피, Paspalum distichum var. indutum Shinners',
+      photoCredit: '©국립생물자원관 「한반도의 생물다양성」, species.nibr.go.kr',
       seedSvg: './assets/seeds/paspalum.svg',
     },
   ];

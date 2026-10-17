@@ -1,0 +1,5 @@
+/* 문장 node / 출력물 본문 / 출력물 맨 아래 문구용 명조 계열 웹폰트 (순바탕). index.html 과 admin.html 이 이 파일 한 곳을 공유한다 (측정 canvas 와 렌더링이 같은 폰트를 쓰도록).
+   weight: 300 Light / 500 Medium / 700 Bold. 400(기본 문장)은 CSS 규칙대로 500 으로 매칭된다. 로딩 실패 시 config NODE_FONT_STACKS 의 serif 로 fallback. 상단 타이틀(GabiaCheongyeon)은 index.html 에 따로 있다. */
+@font-face { font-family: 'Soonbatang'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_eight@1.0/SunBatang-Light.woff') format('woff'); font-weight: 300; font-display: swap; }
+@font-face { font-family: 'Soonbatang'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_eight@1.0/SunBatang-Medium.woff') format('woff'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Soonbatang'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_eight@1.0/SunBatang-Bold.woff') format('woff'); font-weight: 700; font-display: swap; }

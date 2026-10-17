@@ -16,7 +16,7 @@
     // 문장 node(TREE 안의 text) 전용 font stack. 측정(canvas)과 렌더링(SVG)이 항상 같은 값을 읽는다. ?font=myungjo|sans 로 비교.
     NODE_FONT: 'myungjo',
     NODE_FONT_STACKS: {
-      myungjo: 'AppleMyungjo, "Noto Serif KR", "Nanum Myeongjo", serif',
+      myungjo: 'Soonbatang, serif',   // 순바탕 (src/fonts.css 의 웹폰트). 키 이름 myungjo 는 저장 key 때문에 그대로 둔다. 로딩 실패 시 serif
       sans: 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif',
     },
     FONT_FAMILY: 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif',   // UI(패널/로고) 전용. 문장 node 는 NODE_FONT_STACKS
@@ -95,7 +95,7 @@
 
     SUN_SVG: './assets/icons/sun.svg',
     SUN_CORE_SVG: './assets/icons/sun-core.svg',   // 태양 중앙 원 모양 (CSS mask 로만 쓴다 — 그 안을 테마 배경색으로 채워 TREE 를 가림, 메인 화면만)
-    SUN_SIZE: 120,              // sun 가로 폭(px). 이전 선형 sun 40px 의 3배. 높이는 SVG 비율대로 (위치는 index.html #server-indicator 의 top / right 그대로)
+    SUN_SIZE: 90,               // sun 가로 폭(px). 높이는 SVG 비율대로 (위치는 index.html #solar-status 의 top / right)
     SEED_DRAWER_WIDTH: 380,     // 오른쪽 SEED 정보 drawer 폭(px). overlay 이므로 TREE canvas/scroll 에 영향 없음
     DRAG_PAN_THRESHOLD: 4,      // 이 거리(px) 이상 움직이면 클릭이 아니라 드래그 이동으로 본다
     ANIMATION_DURATION: 1500,   // addChild 성장 애니메이션(ms). 0 이면 즉시 반영. 렌더링 전용 (S0→S1 보간만 하고 solver/좌표는 건드리지 않음)
@@ -126,20 +126,30 @@
     PRINT: {
       PAPER_WIDTH_MM: 80,
       PADDING_X_MM: 7,
-      PADDING_Y_MM: 8,
-      TITLE_SIZE_MM: 4.6,
-      TITLE_WEIGHT: 700,
-      TITLE_LINE_HEIGHT: 1.3,
-      BODY_SIZE_MM: 3.5,
-      BODY_LINE_HEIGHT: 1.75,
-      IMAGE_MAX_HEIGHT_MM: 46,
-      GAP_TITLE_IMAGE_MM: 5,
-      GAP_IMAGE_BODY_MM: 7,
-      GAP_SENTENCE_MM: 3.2,
-      GAP_BODY_ATTRIBUTION_MM: 14,
-      ATTRIBUTION_SIZE_MM: 2.6,
+      PADDING_Y_MM: 8,              // 위(사진 위) 여백. 상단 제목은 없다 (printData.title 은 archive 기록용으로만 남는다)
+      PADDING_BOTTOM_MM: 6 * 25.4 / 96,   // 맨 아래 문구 줄 아래 ~ 종이 끝 = 6px (CSS px, 96dpi: 1px = 25.4/96 mm). 다른 여백은 더하지 않는다
+      IMAGE_WIDTH_MM: 50,           // 식물 사진 실제 인쇄 폭 (= 용지 폭의 50/80). 종횡비 유지, 가운데 정렬 → 좌우 여백 각 15mm
+      BODY_SIZE_MM: 12 * 25.4 / 72,        // 본문 12pt (1pt = 25.4/72 mm)
+      BODY_WEIGHT: 500,
+      BODY_LINE_HEIGHT: 1.6,
+      CAPTION_WEIGHT: 400,                // 사진 위 "식물 이름, 학명" (고딕 FONT_FAMILY, 출처와 같은 9pt, 사진 폭 안에서 가운데 정렬 / 줄바꿈)
+      CAPTION_SIZE_MM: 9 * 25.4 / 72,
+      CAPTION_LINE_HEIGHT: 1.5,
+      CREDIT_SIZE_MM: 7 * 25.4 / 72,      // 사진 아래 출처 (고딕, 사진 폭 안에서 가운데 정렬 / 줄바꿈)
+      GAP_IMAGE_CREDIT_MM: 2,             // 사진 ↔ 출처
+      GAP_CAPTION_IMAGE_MM: 2.5,          // 캡션 ↔ 사진
+      GAP_IMAGE_BODY_MM: 7 + 6 * 25.4 / 96 + 20 * 80 / 945,   // 사진 ↔ 첫 문장: 7mm + 6px(CSS) + 20px(PNG 945px 폭 기준) ≈ 10.3mm
+      GAP_SENTENCE_MM: 3.2 + 6 * 25.4 / 96,      // 문장 ↔ 문장: 3.2mm + 6px
+      GAP_BODY_ATTRIBUTION_MM: 100 * 80 / 945,       // 마지막 문장 ↔ 출처: 100px (archive PNG 945px 폭 기준 = 약 8.5mm)
+      ATTRIBUTION_SIZE_MM: 9 * 25.4 / 72,  // 출처(= 작성자 이름 attributionText) 9pt, 고딕 (식물 설명 drawer 와 같은 FONT_FAMILY)
+      ATTRIBUTION_WEIGHT: 400,   // 상단 식물명(CAPTION_WEIGHT)과 동일
       ATTRIBUTION_LINE_HEIGHT: 1.6,
-      ATTRIBUTION_COLOR: '#444444',
+      ATTRIBUTION_COLOR: '#000000',        // 흐리지 않게 검정 (opacity 없음)
+      GAP_FOOTER_MM: 270 * 80 / 945,                 // 출처 ↔ 맨 아래 문구: 270px (archive PNG 945px 폭 기준 = 약 22.9mm)
+      FOOTER_TEXT: '〈불온식물〉, 어라우드랩',   // 맨 아래 문구: 순바탕(NODE_FONT_STACKS.myungjo), 왼쪽 정렬 (본문 / 출처와 같은 x)
+      FOOTER_SIZE_MM: 9 * 25.4 / 72,       // 9pt (본문 12pt 보다 작게)
+      FOOTER_WEIGHT: 500,
+      FOOTER_LINE_HEIGHT: 1.2,             // 한 줄이라 줄 높이의 남는 여백이 bottom gap 에 섞이지 않게 작게
     },
     PRINTER_IMAGE_WIDTH_PX: null,   // null = 프린터에도 archive PNG 를 그대로 보낸다. 숫자(px)를 주면 그 폭으로 따로 렌더링한 raster 를 프린터로 보낸다 (archive 는 그대로)
     // ── 씨앗 그림 / 공중 씨앗 (participant 화면). 값은 모두 시작점 — 화면을 보며 조정한다 ──
@@ -257,9 +267,12 @@
     CONNECTION: Object.freeze({ CHECK_INTERVAL_MS: 4000, CHECK_TIMEOUT_MS: 2500 }),   // 정상/장애 모두 이 간격으로 GET /api/tree 확인
 
     // ── 캔버스 ────────────────────────────────────────────────
-    VIEW_SCALE: 1.2,   // 화면 표시 배율 (participant / viewer 메인 화면만; Layout Lab 은 1). 좌표 / layout / 저장 데이터와 무관 — #world 의 CSS zoom 으로만 적용
+    VIEW_SCALE: 1.2,   // 기준 화면 표시 배율 (participant / viewer 메인 화면만; Layout Lab 은 1). 좌표 / layout / 저장 데이터와 무관 — #world 의 CSS zoom 으로만 적용
+    VIEW_SCALE_BASE_WIDTH: 1920,   // VIEW_SCALE 이 그대로 적용되는 CSS viewport 폭. 이보다 넓으면 scale = VIEW_SCALE × 폭 / 이 값 (1920→1.2, 2560→1.6, 3840→2.4), 좁으면 VIEW_SCALE 유지
+    VIEW_ZOOM: Object.freeze({ STEP: 1.1, MIN: 0.7, MAX: 1.5 }),   // 사용자 zoom(+/−): finalScale = baseScale(폭 기준) × userZoom. 한 번에 ×1.1 / ÷1.1, userZoom 범위 0.7 ~ 1.5 (FHD 기준 최종 0.84 ~ 1.8). 저장하지 않는다 (새로고침 = 1)
+    VIEW_SCALE_RESIZE_DEBOUNCE_MS: 200,   // 창 크기 / fullscreen 전환 후 scale 재계산까지의 debounce
     CANVAS_MARGIN: 80,
-    CANVAS_BOTTOM_MARGIN: 9.3,   // 메인 화면: 가로선 아래 씨앗 아이콘 ~ 캔버스 바닥 사이 여백 = (이 값 + 8) × VIEW_SCALE ≈ 22.5 화면 px (이전 17 → 32.5 화면 px 보다 10px 적다).
+    CANVAS_BOTTOM_MARGIN: 9.3,   // 메인 화면: 가로선 아래 씨앗 아이콘 ~ 캔버스 바닥 사이 여백 = (이 값 + 8) × VIEW_SCALE(기준 1.2) ≈ 22.5 화면 px (이전 17 → 32.5 화면 px 보다 10px 적다).
     CANVAS_BOTTOM_MARGIN_LAB: 17,   // Layout Lab(admin iframe)은 기존 값 그대로.
     LOGO_FONT_SIZE: 28,   // 메인 화면 상단 타이틀 글자 크기(px). 타이틀은 #world 밖이라 VIEW_SCALE 의 영향을 받지 않는다 → 이전 33px 의 85%. (index.html CSS 의 33px 는 Layout Lab 용으로 그대로 둔다)
     LOGO_TOP: 38,   // 메인 화면 상단 타이틀(#logo) 위 여백(px). 이전 28 (index.html CSS 값은 Layout Lab 용으로 그대로 둔다). 위 / 좌우 여백은 CANVAS_MARGIN 그대로

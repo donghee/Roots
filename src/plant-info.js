@@ -13,12 +13,14 @@
 
   const LINE = /^([^\s:：.,?!。]{1,12}(?:[ \t][^\s:：.,?!。]{1,12}){0,3})[ \t]*[:：][ \t]*(.*)$/;
 
+  const ISSENT = /[!?。]$|[^A-Za-z]\.$/;   // 문장 끝 부호. 학명 저자 약어("Ambrosia artemisiifolia L." 처럼 라틴 문자 + ".")는 문장이 아니다
+
   /** text → { info: [{ label, value }], rest: string } */
   function split(text) {
     const lines = String(text || '').split('\n').map((l) => l.replace(/\r$/, ''));
     let i = 0; while (i < lines.length && !lines[i].trim()) i++;
     const info = []; let j = i, blank = false;
-    for (; j < lines.length && lines[j].trim(); j++) { const m = LINE.exec(lines[j].trim()); if (!m || /[.!?。]$/.test(m[2].trim())) return { info: [], rest: String(text || '') }; if (m[2].trim()) info.push({ label: m[1].trim(), value: m[2].trim() }); else blank = true; }   // 값이 비어 있는 "라벨:" 줄은 정보 덩어리에 속하지만 표시하지 않는다 (아직 입력 전)
+    for (; j < lines.length && lines[j].trim(); j++) { const m = LINE.exec(lines[j].trim()); if (!m || ISSENT.test(m[2].trim())) return { info: [], rest: String(text || '') }; if (m[2].trim()) info.push({ label: m[1].trim(), value: m[2].trim() }); else blank = true; }   // 값이 비어 있는 "라벨:" 줄은 정보 덩어리에 속하지만 표시하지 않는다 (아직 입력 전)
     if (!info.length && !blank) return { info: [], rest: String(text || '') };
     return { info, rest: lines.slice(j).join('\n').replace(/^\s*\n/, '').replace(/^\s+/, '') };
   }

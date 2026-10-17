@@ -8,7 +8,7 @@ function test(name, fn) { try { fn(); passed++; console.log('  ok  ' + name); } 
 // 최소 fake DOM (innerHTML 이 없다 — 있었다면 이 테스트가 깨진다)
 const doc = { createElement: (t) => ({ tag: t, className: '', hidden: false, children: [], _t: '', set textContent(v) { this._t = v; if (v === '') this.children = []; }, get textContent() { return this._t; }, appendChild(c) { this.children.push(c); return c; } }), createTextNode: (s) => ({ text: s }) };
 const flat = (el) => el.children.map((c) => (c.text !== undefined ? c.text : c.tag === 'sup' ? '<sup>' + c.textContent + '</sup>' : '<' + c.tag + '>' + flat(c) + '</' + c.tag + '>')).join('');
-const run = (t) => { const b = doc.createElement('p'), n = doc.createElement('div'), r = F.render(doc, b, n, t); return { b, n, r, body: flat(b), notes: n.children.map(flat) }; };
+const run = (t) => { const b = doc.createElement('p'), n = doc.createElement('div'), r = F.render(doc, b, n, t); return { b, n, r, body: flat(b), notes: n.children.map((c) => /fn-meta/.test(c.className) ? c.children.map(flat).join(' ').trim() : flat(c)), metaRows: n.children.filter((c) => /fn-meta/.test(c.className)).map((c) => c.children.map(flat)) }; };
 
 const SAMPLE = '테스트 본문입니다.[1]\n\n두 번째 문장입니다.[2]\n\n[1] 첫 번째 출처입니다.\n[2] 두 번째 출처입니다.';
 test('본문 [n] → 윗첨자, 줄 시작 "[n] 내용" → 각주 목록, 빈 줄(문단) 유지', () => {
@@ -44,18 +44,19 @@ test('정적: drawer 는 renderDescription 훅, 5개 식물 공통 (식물별 �
   for (const s of ['#seed-drawer-desc .fn-ref', '#seed-drawer-notes', '#seed-drawer-notes .fn-num']) assert.ok(html.includes(s), s);
   assert.ok(/src\/footnotes\.js/.test(html) && /id="seed-drawer-notes" hidden/.test(html));
 });
-test('참고. / 이미지출처. : 줄 시작만 인식, 각주 아래에 번호 없이 같은 영역, 여러 줄 · 입력 순서, 없으면 영역 없음', () => {
-  const T = '테스트 본문입니다.[1]\n\n[1] 테스트 각주입니다.\n\n참고. 테스트 참고자료입니다.\n이미지출처. 테스트 이미지 출처입니다.';
+test('참고. / 사진. : 줄 시작만 인식, 각주 아래에 번호 없이 같은 영역, 여러 줄 · 입력 순서, 없으면 영역 없음', () => {
+  const T = '테스트 본문입니다.[1]\n\n[1] 테스트 각주입니다.\n\n참고. 테스트 참고자료입니다.\n사진. 테스트 이미지 출처입니다.';
   let r = run(T);
-  assert.strictEqual(r.body, '테스트 본문입니다.<sup>1</sup>'); assert.deepStrictEqual(r.notes, ['<sup>1</sup> 테스트 각주입니다.', '참고. 테스트 참고자료입니다.', '이미지출처. 테스트 이미지 출처입니다.']);
+  assert.strictEqual(r.body, '테스트 본문입니다.<sup>1</sup>'); assert.deepStrictEqual(r.notes, ['<sup>1</sup> 테스트 각주입니다.', '참고. 테스트 참고자료입니다.', '사진. 테스트 이미지 출처입니다.']);
   assert.strictEqual(r.n.children[0].className, ''); assert.strictEqual(r.n.children[1].className, 'fn-meta fn-meta-first'); assert.strictEqual(r.n.children[2].className, 'fn-meta');
   assert.strictEqual(r.n.hidden, false);
-  r = run('본문\n이미지출처. B 먼저\n참고. 첫째\n참고. 둘째\n이미지출처. 두번째');   // 표시 순서: 참고(입력순) → 이미지출처(입력순)
-  assert.deepStrictEqual(r.notes, ['참고. 첫째', '참고. 둘째', '이미지출처. B 먼저', '이미지출처. 두번째']); assert.strictEqual(r.body, '본문'); assert.strictEqual(r.n.children[0].className, 'fn-meta', '각주가 없으면 간격 class 없음');
-  r = run('본문 중간에 참고. 가 있어도, 또는 이미지출처. 도 처리하지 않는다\n참고.붙어있음\n 참고. 앞에 공백\n참고 아님'); assert.strictEqual(r.n.hidden, true); assert.ok(r.body.includes('참고.붙어있음') && r.body.includes('참고 아님'));
+  r = run('본문\n사진. B 먼저\n참고. 첫째\n참고. 둘째\n사진. 두번째');   // 표시 순서: 참고(입력순) → 사진(입력순)
+  assert.deepStrictEqual(r.notes, ['참고. 첫째', '둘째', '사진. B 먼저', '두번째']); assert.deepStrictEqual(r.metaRows, [['참고.', '첫째'], ['', '둘째'], ['사진.', 'B 먼저'], ['', '두번째']], '라벨은 종류의 첫 줄에만, 이어지는 줄은 라벨 칸이 빈다'); assert.strictEqual(r.body, '본문'); assert.strictEqual(r.n.children[0].className, 'fn-meta', '각주가 없으면 간격 class 없음');
+  r = run('본문 중간에 참고. 가 있어도, 또는 사진. 도 처리하지 않는다\n참고.붙어있음\n 참고. 앞에 공백\n참고 아님'); assert.strictEqual(r.n.hidden, true); assert.ok(r.body.includes('참고.붙어있음') && r.body.includes('참고 아님'));
+  r = run('본문\n이미지출처. 옛 키워드\n사진.붙어있음\n사진. Wikimedia / 작가 / CC'); assert.deepStrictEqual(r.notes, ['사진. Wikimedia / 작가 / CC']); assert.ok(r.body.includes('이미지출처. 옛 키워드') && r.body.includes('사진.붙어있음'));   // 이미지출처. 는 더 이상 특별 파싱 없음
   r = run('일반 설명\n\n[1] 각주만'); assert.deepStrictEqual(r.notes, ['<sup>1</sup> 각주만']);   // 둘 다 없으면 기존 각주 렌더링과 동일
   r = run('참고. 참고만'); assert.strictEqual(r.b.hidden, true); assert.strictEqual(r.n.hidden, false); assert.deepStrictEqual(r.notes, ['참고. 참고만']);
   assert.ok(!/innerHTML/.test(fs.readFileSync(path.join(__dirname, '../src/footnotes.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')));
-  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8'); assert.ok(/#seed-drawer-notes p\.fn-meta-first/.test(html) && !/\.fn-meta \{/.test(html), '각주와 같은 CSS 재사용 (meta 전용 글씨 스타일 없음)');
+  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8'); assert.ok(/#seed-drawer-notes p\.fn-meta-first/.test(html) && !/\.fn-meta \{[^}]*(font|color|opacity)/.test(html) && /p\.fn-meta \{ display: grid; grid-template-columns: 3em/.test(html), '각주와 같은 글씨 CSS 재사용 (meta 는 라벨 / 내용 grid 배치만)');
 });
 console.log(passed + ' passed');

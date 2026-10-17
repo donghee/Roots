@@ -103,4 +103,10 @@ for (const mode of ['fixed', 'measured']) {
   });
 }
 
+test('responsiveScale: 1920 기준 1.2, 큰 화면은 폭에 비례, 작은 화면은 줄이지 않는다', () => {
+  const f = (w) => VP.responsiveScale(w, 1.2, 1920);
+  assert.strictEqual(f(1920), 1.2); assert.ok(Math.abs(f(2560) - 1.6) < 1e-9); assert.ok(Math.abs(f(3840) - 2.4) < 1e-9);
+  assert.strictEqual(f(1000), 1.2); assert.strictEqual(f(1440), 1.2);
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ' (some FAILED)' : ''));

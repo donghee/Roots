@@ -107,8 +107,13 @@
     return m === 'short' ? pick(SHORT) : m === 'long' ? pick(LONG) : Math.random() < 0.5 ? pick(SHORT) : pick(LONG);
   }
 
+  // ── intro invariant: 모든 SEED 는 intro 를 정확히 하나 가진다. 개발도구는 SEED root 에 직접 문장을 달지 않고 intro 아래에 단다 ──
+  const requireIntros = () => A.ensureIntros(A.tree);   // 없는 intro 만 복구 (있으면 text / id 불변)
+  const parentFor = (id) => { const n = A.tree.nodes.get(id); return n && !n.parentId ? A.Seeds.introId(id) : id; };   // root → 그 SEED 의 intro
+
   /** n개 연속 추가하고 결과를 합산한다. */
   function addMany(parentId, n) {
+    requireIntros(); parentId = parentFor(parentId);
     const agg = { strategy: '', moved: 0, maxDisp: 0, totalDisp: 0, growth: 0, movedIds: [], batch: n };
     const ids = [];
     const strategies = [];
@@ -145,9 +150,9 @@
   }
 
   function demoDense() {
-    A.tree = A.newTree();
+    A.tree = A.newTree(A.tree);
     A.lastAdded = [];
-    const seedId = A.tree.roots[0];
+    const seedId = A.Seeds.introId(A.tree.roots[0]);   // 문장은 intro 아래에
     const mk = (pid, text) => A.tree.addChild(pid, { text, name: '' }).node;
     const l1 = ['잎', '비가 온다', '바람'].map((t) => mk(seedId, t));
     const l2 = [];
@@ -164,10 +169,10 @@
   // ── 테스트 fixture (개발용): TEST_SENTENCES 100개를 solver 없이 직접 배치한다. theme 은 평가용 표시일 뿐 알고리즘 입력이 아니다 ──
   const themeByText = new Map(Object.values(window.PlantTreeTestSentences.TEST_SENTENCES).flat().map((d) => [d.text, d.theme]));
   $('#rel-fixture').onclick = () => {
-    if (!confirm('현재 트리를 지우고 테스트 문장 100개(SEED 4개 × 25)로 바꿀까요?')) return;
+    if (!confirm('현재 트리를 지우고 테스트 문장 100개(SEED 5개 (문장은 25개씩, intro 유지))로 바꿀까요?')) return;
     A.cancelAnim();
-    const fx = window.PlantTreeTestFixture.buildFixture({ PlantTree: A.PlantTree, measure: A.measure, nodeMode: A.NODE_MODE, solver: A.SOLVER });
-    A.tree = fx.tree; A.targetId = A.tree.roots[0]; A.lastAdded = []; A.resetView();
+    const fx = window.PlantTreeTestFixture.buildFixture({ PlantTree: A.PlantTree, measure: A.measure, nodeMode: A.NODE_MODE, solver: A.SOLVER, intros: true, introTexts: A.introTextsOf(A.tree) });
+    A.tree = A.ensureIntros(fx.tree); A.targetId = A.tree.roots[0]; A.lastAdded = []; A.resetView();
     A.commit(null, []); A.frameInitial();
     const st = fx.stats, el = $('#rel-status'); el.hidden = false;
     el.textContent = `문장 ${st.total}개 (${Object.values(st.perTree).join(' / ')}) · 생성 ${st.ms.toFixed(1)}ms · 충돌 ${st.conflicts} · solver 미사용`;
@@ -215,7 +220,7 @@
     if (A.offline && !['center', 'export'].includes(btn.dataset.act)) return;   // 장애 중 개발 패널의 TREE 변경 버튼도 차단
     switch (btn.dataset.act) {
       case 'add': addMany(A.targetId, n); break;
-      case 'seed-child': A.targetId = A.tree.rootOf(A.targetId) || A.tree.roots[0]; addMany(A.targetId, 1); break;
+      case 'seed-child': requireIntros(); A.targetId = A.Seeds.introId(A.tree.rootOf(A.targetId) || A.tree.roots[0]); addMany(A.targetId, 1); break;
       case 'mid': A.targetId = pickMiddleNode().id; addMany(A.targetId, 1); break;
       case 'tight': A.targetId = pickTightNode().id; addMany(A.targetId, 1); break;
       case 'demo': {
@@ -224,12 +229,12 @@
       case 'random': {
         const agg = { strategy: '랜덤', moved: 0, maxDisp: 0, totalDisp: 0, growth: 0, movedIds: [], batch: n };
         const strategies = {}, grown = [];
-        A.cancelAnim(); const from = A.snapshotPositions();
+        requireIntros(); A.cancelAnim(); const from = A.snapshotPositions();
         for (let i = 0; i < n; i++) {
           const ids = A.tree.solid.map((x) => x.id);
           const inner = A.tree.solid.filter((x) => x.children.length).map((x) => x.id);
           const pid = inner.length && Math.random() < 0.6 ? pick(inner) : pick(ids);
-          const r = A.tree.addChild(pid, { text: sample(), name: '' });
+          const r = A.tree.addChild(parentFor(pid), { text: sample(), name: '' });
           if (r.unresolved) { agg.unresolvedCount = (agg.unresolvedCount || 0) + 1; continue; }   // atomic: 변경 없음
           A.lastAdded.push(r.node.id); grown.push(r.node.id);
           const k = r.strategy.split('/')[0]; strategies[k] = (strategies[k] || 0) + 1;
@@ -241,8 +246,8 @@
         break;
       }
       case 'reset':
-        if (!confirm('모든 노드를 지우고 SEED 4개로 초기화할까요?')) break;
-        A.tree = A.newTree(); A.targetId = A.tree.roots[0]; A.lastAdded = []; A.resetView();
+        if (!confirm('SEED 와 첫 문장(intro)만 남기고 아래 문장을 모두 지울까요?')) break;
+        A.tree = A.newTree(A.tree); A.targetId = A.tree.roots[0]; A.lastAdded = []; A.resetView();
         A.commit(null, []); A.frameInitial(); break;
       case 'export': {
         const json = JSON.stringify(A.tree.toJSON());
@@ -252,7 +257,7 @@
       }
       case 'import': {
         const raw = prompt('JSON 붙여넣기'); if (!raw) break;
-        try { A.tree = A.PlantTree.fromJSON(JSON.parse(raw), { measure: A.measure, nodeMode: A.NODE_MODE, solver: A.SOLVER }); A.targetId = A.tree.roots[0]; A.lastAdded = []; A.resetView(); A.commit(null, []); A.frameInitial(); }
+        try { A.tree = A.ensureIntros(A.PlantTree.fromJSON(JSON.parse(raw), { measure: A.measure, nodeMode: A.NODE_MODE, solver: A.SOLVER })); A.targetId = A.tree.roots[0]; A.lastAdded = []; A.resetView(); A.commit(null, []); A.frameInitial(); }
         catch (err) { alert('불러오기 실패: ' + err.message); }
         break;
       }

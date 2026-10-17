@@ -35,5 +35,10 @@
     return Math.max(0, Math.min(frame.width - viewW, worldX + frame.ox - viewW / 2));
   }
 
-  return { computeFrame, scrollToCenter };
+  /** 화면 표시 배율: CSS viewport 폭 기준 (devicePixelRatio / 모니터 해상도는 보지 않는다 → OS scaling 과 중복 확대되지 않음). 기준 폭 이하에서는 base 유지, 그보다 크면 폭에 비례 */
+  function responsiveScale(viewportW, base, baseW) {
+    return Math.max(base, base * viewportW / baseW);
+  }
+
+  return { computeFrame, scrollToCenter, responsiveScale };
 });

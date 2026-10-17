@@ -47,25 +47,32 @@ test('archive JSON record: 존재하는 값만 / theme 없음 / 이름 없는 pa
 // 가짜 measure (글자당 폭 고정) 로 archive layout 만 검증
 const measure = (t, f) => Array.from(t).length * (parseFloat(f.match(/([\d.]+)px/)[1]) * 0.9);
 const lay = (pd, image) => PR.layoutPrint(pd, { print: CFG.PRINT, widthPx: CFG.ARCHIVE_IMAGE_WIDTH_PX, fontFamily: 'serif', measure, image });
-test('archive layout: 폭 945px, 제목 → 이미지 → 문장(순서 그대로) → 작성자, debug 문자열 없음', () => {
+test('archive layout: 폭 945px, 이미지(50mm 가운데) → 문장(순서 그대로) → 작성자 → 맨 아래 문구, 제목 / debug 문자열 없음', () => {
   const pd = Print.buildPrintData(out, CFG.SITE_TITLE), L = lay(pd, { width: 596, height: 842 });
   assert.strictEqual(L.width, 945); assert.strictEqual(CFG.ARCHIVE_IMAGE_WIDTH_PX, 945); assert.strictEqual(CFG.PRINT.PAPER_WIDTH_MM, 80);
-  const texts = L.ops.filter((o) => o.type === 'text'), img = L.ops.filter((o) => o.type === 'image');
-  assert.strictEqual(texts[0].text, '침입의 글쓰기'); assert.strictEqual(img.length, 1);
-  assert.ok(img[0].y > texts[0].y && img[0].h <= (CFG.PRINT.IMAGE_MAX_HEIGHT_MM * 945) / 80 + 0.01);
+  const texts = L.ops.filter((o) => o.type === 'text'), img = L.ops.filter((o) => o.type === 'image'), px = (f) => parseFloat(f.match(/([\d.]+)px/)[1]), mmPx = 945 / 80;
+  assert.strictEqual(img.length, 1); assert.ok(!texts.some((t) => t.text === CFG.SITE_TITLE), '상단 제목 없음');
+  assert.ok(img[0].y < texts[0].y, '이미지가 맨 위, 그 아래 본문');
+  assert.ok(Math.abs(img[0].w - 50 * mmPx) < 1e-6 && Math.abs(img[0].w / 945 - 50 / 80) < 1e-9, '사진 폭 = 50mm (용지 폭의 0.625)');
+  assert.ok(Math.abs(img[0].x - (945 - img[0].w - img[0].x)) < 1e-6 && Math.abs(img[0].x - 15 * mmPx) < 1e-6, '좌우 여백 동일 (각 15mm)');
   assert.ok(Math.abs(img[0].w / img[0].h - 596 / 842) < 1e-6, '비율 유지');
-  const body = texts.slice(1, -1).map((o) => o.text).join(' ').replace(/\s+/g, '');
+  const foot = texts[texts.length - 1], attr = texts[texts.length - 2];
+  assert.strictEqual(foot.text, '〈불온식물〉, 어라우드랩'); assert.strictEqual(foot.align, 'left'); assert.strictEqual(foot.x, texts[0].x); assert.strictEqual(attr.x, texts[0].x); assert.ok(/^500 /.test(foot.font) && /serif/.test(foot.font));
+  assert.strictEqual(attr.text, pd.attributionText); assert.ok(/^600 /.test(attr.font));
+  const body = texts.slice(0, -2).map((o) => o.text).join(' ').replace(/\s+/g, '');
   assert.strictEqual(body, pd.sentences.join('').replace(/\s+/g, ''));                                   // 줄바꿈만 다르고 원문 그대로
-  const last = texts[texts.length - 1]; assert.strictEqual(last.text, pd.attributionText); assert.ok(parseFloat(last.font.match(/([\d.]+)px/)[1]) < parseFloat(texts[1].font.match(/([\d.]+)px/)[1]));   // 작성자는 본문보다 작다
+  assert.ok(/^500 /.test(texts[0].font)); assert.ok(Math.abs(px(texts[0].font) - 12 * 25.4 / 72 * mmPx) < 0.01, '본문 12pt'); assert.ok(Math.abs(px(attr.font) - 9 * 25.4 / 72 * mmPx) < 0.01, '출처 9pt');
+  assert.ok(px(foot.font) < px(texts[0].font), '맨 아래 문구는 본문보다 작다');
   const all = JSON.stringify(L.ops);
   for (const bad of ['related', 'selected', 'score', 'sequenceScore', '돼지풀 /']) assert.ok(!all.includes(bad));
   assert.ok(L.ops.every((o) => o.type === 'image' || o.x >= 0));
+  assert.ok(Math.abs(L.height - (foot.y + (px(foot.font) * CFG.PRINT.FOOTER_LINE_HEIGHT) / 2 + 6 * 25.4 / 96 * mmPx)) < 1, '문구 줄 아래 = 6px');
 });
 test('archive layout: 작성자가 없으면 attribution 영역 / 간격이 없고 이미지가 없어도 그려진다', () => {
   const pd = Print.buildPrintData(out, CFG.SITE_TITLE); pd.authors = []; pd.attributionText = '';
   const a = lay(pd, null), b = lay(Print.buildPrintData(out, CFG.SITE_TITLE), null);
   assert.ok(a.ops.every((o) => o.type !== 'image')); assert.ok(a.height < b.height - 100);
-  assert.ok(!a.ops.some((o) => o.type === 'text' && o.color === CFG.PRINT.ATTRIBUTION_COLOR));
+  assert.ok(!a.ops.some((o) => o.type === 'text' && /^600 /.test(o.font)), '출처(600) 글씨 없음');
 });
 
 test('savePrintArchive: 실패해도 throw 하지 않고 ok:false / TREE state 불변', async () => {

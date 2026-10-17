@@ -158,6 +158,22 @@
       });
     }
 
+    /** 삭제 불가 node id 등록 (intro). deleteNode 가 거절한다. */
+    protect(ids) { this.protectedIds = new Set([...(this.protectedIds || []), ...ids]); }
+
+    /** intro node 가 없을 때만 만든다 (복구). 이미 있으면 text 를 포함해 아무것도 바꾸지 않는다. soft-deleted 면 되살리기만 한다. → 바뀌었으면 true */
+    ensureIntro(rootId, introId, fallbackText) {
+      const root = this.nodes.get(rootId);
+      if (!root) return false;
+      const ex = this.nodes.get(introId);
+      if (ex) { if (!ex.deleted) return false; ex.deleted = false; this.recompute(); return true; }
+      const savedId = this._nextId, c = this._newNode(rootId, { text: fallbackText || '' });
+      this.nodes.delete(c.id); this._nextId = savedId; c.id = introId; this.nodes.set(c.id, c);
+      root.children.unshift(c.id);
+      this.recompute();
+      return true;
+    }
+
     /**
      * 공중 씨앗 bbox 설정 (placement exclusion). list = [{ x(가운데), y(바닥), w, h }] (data 좌표). 저장되지 않으며 TREE node 가 아니다.
      * 새 node 의 최종 위치만 이 box 를 피한다 (기존 node 는 씨앗 때문에 repair 대상이 되지 않는다). 씨앗은 움직이지 않고, 가지는 통과할 수 있다. 후보가 겹치면 그 후보만 버리고 solver 가 계속 탐색한다.
@@ -985,6 +1001,7 @@
     deleteNode(id) {
       const n = this.nodes.get(id);
       if (!n) return null;
+      if (this.protectedIds && this.protectedIds.has(id)) return { ok: false, reason: 'intro', removed: [] };   // 첫 문장(intro)은 구조상 보호된다
       if (this.solver === 'repair') {
         // 관리자 삭제: soft delete. SEED / active child 가 있는 node / 이미 삭제된 node 는 거절. 좌표는 건드리지 않는다(solver 없음).
         if (n.deleted) return { ok: false, reason: 'already-deleted', removed: [] };

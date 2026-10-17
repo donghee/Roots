@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>불온식물</title>
+<link rel="stylesheet" href="src/fonts.css">
 <link rel="stylesheet" href="src/popup.css">
 <style>
   /* 화면 상단 타이틀(#logo) 전용 폰트 — 로컬 TTF (CDN 없음). 문장 node / admin 폰트와 무관 */
@@ -14,12 +15,13 @@
     --panel: #f1efe8; --panel-line: #d9d5c8;
     /* 클릭 가능한 요소의 손가락 커서 (직접 만든 SVG 48×48, hotspot = 검지 끝 18,3). 텍스트 입력과 disabled 요소에는 쓰지 않는다 */
     --cursor-finger: url("assets/cursor-finger.svg") 18 3, pointer;
+    --cursor-pencil: url("assets/cursor-pencil.svg") 1 31, pointer;   /* 문장 위 펜슬 커서 (32×32, hotspot = 연필 끝 왼쪽 아래). cursor 이미지는 currentColor 를 못 쓰므로 라이트(검정+흰 테두리) / 다크(흰+검정 테두리) 파일 */
     --canvas-bg: #ffffff; --ui-ink: #000000;   /* TREE 영역은 순백 배경, 로고/아이콘은 검정 */
     /* --font 는 config.js 의 FONT_FAMILY 에서 app.js 가 주입한다 (여기에 쓰지 않음) */
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #171715; --ink: #ecebe5; --muted: #98958a; --line: #ecebe5; --box: #22221f;
-            --panel: #1f1f1c; --panel-line: #34332e; --canvas-bg: var(--bg); --ui-ink: var(--ink); }
+            --panel: #1f1f1c; --panel-line: #34332e; --canvas-bg: var(--bg); --ui-ink: var(--ink); --cursor-pencil: url("assets/cursor-pencil-dark.svg") 1 31, pointer; }
     .seed-art, .floating-seed, #server-indicator img { filter: invert(1); }   /* 씨앗 SVG 는 어두운 선(#231f20 계열)이라 다크 모드에서는 밝은 선으로 반전한다 (SVG 파일 자체는 수정하지 않는다) */
   }
   * { box-sizing: border-box; }
@@ -60,8 +62,33 @@
   @keyframes server-status-flow { from { transform: translateX(100vw); transform: translateX(100cqw); } to { transform: translateX(-100%); } }
   @media (prefers-reduced-motion: reduce) { #server-status { text-align: center; } #server-status .server-status-text { animation: none; transform: none; } }   /* 정적 표시 (가운데) */
   #server-status[hidden] { display: none; }
-  #server-indicator { position: absolute; top: 20px; right: 28px; z-index: 2; width: var(--sun-w, 120px); color: var(--ui-ink); pointer-events: none; }
-  #stage.drawer-open #server-indicator { right: calc(var(--drawer-w, 380px) + 28px); }   /* drawer 가 sun 을 가리지 않도록 위치만 이동 (layout 무영향) */
+  /* 우측 상단 고정 태양 UI: wrapper(#solar-status) = [상태 정보 | 태양]. position: fixed = viewport 기준이라 TREE scroll / pan 과 무관, #world(VIEW_SCALE zoom) 밖.
+     wrapper 자체는 pointer-events: none (TREE 클릭 / pan 을 막지 않음). 태양만 pointer-events: auto → 태양 hover 시 상태 정보를 보이고(visibility), 그때만 정보도 pointer-events: auto 라서
+     마우스를 왼쪽 정보로 옮겨도 hover 가 유지된다 (정보 오른쪽 padding 이 태양과의 틈을 메운다). 숨겨진 정보는 클릭을 막지 않는다. opacity / 애니메이션 없음 */
+  #stage { --solar-right: 28px; }   /* 태양 / zoom 컨트롤이 공유하는 오른쪽 기준 (태양 오른쪽 끝) */
+  #stage.drawer-open { --solar-right: calc(var(--drawer-w, 380px) + 28px); }
+  #solar-status { position: fixed; top: 20px; right: var(--solar-right); z-index: 2; display: flex; align-items: flex-start; pointer-events: none; }
+  /* drawer 가 sun / zoom 컨트롤을 가리지 않도록 --solar-right 만 바뀐다 (위 #stage.drawer-open; layout 무영향) */
+  /* zoom 컨트롤(#zoom-control): 태양과 같은 세로축(중심 X 동일) + 화면 높이 정중앙. 폭 = --zoom-w. 래퍼는 pointer-events: none, 실제 + / − 버튼만 auto → TREE pan / 클릭을 막지 않는다 */
+  #zoom-control { --zoom-w: 48px; position: fixed; top: 50%; transform: translateY(-50%); z-index: 2; width: var(--zoom-w); aspect-ratio: 71.5346 / 130.379; pointer-events: none; user-select: none;
+                  right: calc(var(--solar-right) + var(--sun-w, 90px) / 2 - var(--zoom-w) / 2);
+                  --zoom-stroke: #231f20; --zoom-hover: #ececec; color: var(--zoom-stroke); }
+  @media (prefers-color-scheme: dark) { #zoom-control { --zoom-stroke: var(--ui-ink); --zoom-hover: #2e2e2b; } }
+  #zoom-control svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  #zoom-control .zc-fill { fill: var(--canvas-bg); } #zoom-control .zc-line { fill: none; stroke: var(--zoom-stroke); }
+  #zoom-control .zc-half { fill: transparent; }   /* 호버 시 해당 반쪽(캡슐 안)만 단색으로 — opacity / shadow / glow 없음 */
+  #zoom-control:has(#zoom-in:hover:not(:disabled)) .zc-plus-bg, #zoom-control:has(#zoom-in:focus-visible) .zc-plus-bg,
+  #zoom-control:has(#zoom-out:hover:not(:disabled)) .zc-minus-bg, #zoom-control:has(#zoom-out:focus-visible) .zc-minus-bg { fill: var(--zoom-hover); }
+  #zoom-control button { position: absolute; left: 23.77%; width: 51.72%; padding: 0; margin: 0; border: 0; background: transparent; color: inherit; font-size: 0; pointer-events: auto; cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
+  #zoom-in  { top: 13.94%; height: 35.46%; border-radius: 999px 999px 0 0; }   /* 캡슐 위쪽 반 (y 18.18 → 64.41 / 130.379) */
+  #zoom-out { top: 49.40%; height: 35.46%; border-radius: 0 0 999px 999px; }   /* 아래쪽 반 (64.41 → 110.64) */
+  #zoom-control button:disabled { cursor: default; }
+  #solar-info { visibility: hidden; pointer-events: none; padding-right: 19px; text-align: right; user-select: none;   /* 투명 padding 19px + 글자 배경 padding 6px = 태양과 글자 사이 25px (hover 확대 이후 ≈11.5px). 투명 padding 은 hover 유지용 틈 */
+                font: 400 12px/1.5 var(--font); color: var(--ui-ink); font-variant-numeric: tabular-nums; }   /* 배경 / 테두리 / 그림자 / opacity 없음, 글자색 = 현재 기본 텍스트색 */
+  #solar-info .solar-info-text { display: block; white-space: pre; background: var(--canvas-bg); padding: 3px 6px; }   /* 글씨 뒤에만 작게 까는 배경 (라이트 = 흰색 / 다크 = 배경색): 열렸을 때 뒤의 문장과 겹쳐 보이지 않게 가린다 */
+  #solar-status:has(#server-indicator:hover, #solar-info:hover) #solar-info { visibility: visible; pointer-events: auto; }
+  #server-indicator { position: relative; flex: none; width: var(--sun-w, 90px); color: var(--ui-ink); pointer-events: auto; transform-origin: center; transition: transform var(--seed-hover-ms, 180ms) ease; }   /* 폭 90px (config SUN_SIZE), 높이는 SVG 비율대로 */
+  #server-indicator:hover { transform: scale(var(--seed-hover-scale, 1.3)); }   /* 중심 기준 확대: 크기만 (색 / opacity / glow 없음). 기존 SEED hover 와 같은 scale / transition 변수 */
   /* 오른쪽 정보 drawer: 오른쪽에 고정, viewport 높이 전체, 내용이 길면 내부 스크롤. 흰 배경 + 얇은 경계선, 그림자 없음 */
   #seed-drawer { position: absolute; top: 0; right: 0; bottom: 0; width: var(--drawer-w, 380px); max-width: 100%; z-index: 3; display: flex; flex-direction: column;
                  background: #fff; color: #000; border-left: 1px solid var(--panel-line); }
@@ -84,7 +111,8 @@
   #seed-drawer-desc .fn-ref { font-size: .72em; line-height: 0; vertical-align: baseline; position: relative; top: -.45em; margin-left: 1px; }   /* 본문 각주 참조: 숫자만 작은 윗첨자 (줄 높이를 늘리지 않는다) */
   #seed-drawer-notes { margin: 22px 0 0; padding-top: 12px; border-top: 1px solid var(--panel-line); font: 12px/1.7 var(--font); color: inherit; opacity: 1; }   /* 하단 각주 목록: 작은 글씨, 본문과 같은 색 (투명도 / 연한 톤 없음) */
   #seed-drawer-notes p { margin: 0 0 4px; }
-  #seed-drawer-notes p.fn-meta-first { margin-top: 1.7em; }   /* 참고. / 이미지출처. 는 각주와 같은 영역 / 같은 글씨 스타일 (번호 없음); 각주 목록과는 한 줄(= line-height 1.7em) 띄운다 */
+  #seed-drawer-notes p.fn-meta-first { margin-top: 1.7em; }   /* 참고. / 사진. 은 각주와 같은 영역 / 같은 글씨 스타일 (번호 없음); 각주 목록과는 한 줄(= line-height 1.7em) 띄운다 */
+  #seed-drawer-notes p.fn-meta { display: grid; grid-template-columns: 3em minmax(0, 1fr); }   /* [라벨 3em][내용]: 참고. / 사진. 모두 같은 라벨 폭 → 내용 시작 x 동일. 두 번째 줄부터 라벨 칸은 비어 있다. 글씨 크기 / 줄 간격 / 색은 각주 목록과 같다 (위 규칙 상속) */
   #seed-drawer-notes .fn-num { font-size: .8em; line-height: 0; vertical-align: baseline; position: relative; top: -.4em; margin-right: 1px; }
   #seed-drawer-notes[hidden] { display: none; }
   #server-indicator img { display: block; width: 100%; height: auto; position: relative; }
@@ -104,7 +132,7 @@
   .branch.deleted { /* soft-deleted 흔적: 기본은 일반 가지와 같게 표시 (SHOW_DELETED_BRANCH). 흐리게 하려면 여기서 */ }
   /* 손가락 커서: macOS 기본 pointing-hand(30×32) 이미지를 2배(60×64)로 쓴다. 문장 위, 빈 화면 위, 드래그 중 모두 동일. hotspot = 집게손가락 끝 (13,8)×2 */
   #viewport { cursor: grab; } #viewport:active { cursor: grabbing; }   /* 빈 화면: 드래그로 이동 (누르고 있는 동안 grabbing) */
-  .node { cursor: var(--cursor-finger); }                               /* 문장 / SEED: 클릭 → 문장 쓰기 */
+  .node { cursor: var(--cursor-pencil); }                               /* 문장 / SEED: 클릭 → 문장 쓰기 */
   /* idle sway: 입력이 없을 때만 svg.sway 가 붙는다 (src/app.js). TREE 단위 skew(땅 기준) + node 단위 아주 작은 translate/rotate — 둘 다 CSS transform animation 이라 layout 좌표는 그대로다.
      멈출 때는 app.js 가 현재 transform 을 잡아 둔 뒤 transition 으로 원래 위치로 돌려보낸다 */
   .sway-tree, .sway-node { transition: transform var(--sway-return, 800ms) ease-out; }
@@ -116,13 +144,14 @@
   svg.sway .sway-node { animation: sway-node var(--nd) ease-in-out var(--np) infinite; }
   @media (prefers-reduced-motion: reduce) { svg.sway .sway-tree, svg.sway .sway-node { animation: none; } }
   /* viewer (작성 token 없음 / 권한 확인 전): 문장 node 는 선택할 수 없다 — 클릭 / hover / 선택 상태 없음. SEED 는 그대로 클릭 가능 (식물 정보 drawer) */
+  svg.viewer .node.seed { cursor: var(--cursor-finger); }   /* viewer 의 씨앗은 drawer 용 클릭이라 기존 커서 유지 */
   svg.viewer .node:not(.seed) { pointer-events: none; cursor: auto; }   /* 첫 문장(intro)도 일반 문장이라 viewer 는 클릭 없음 (씨앗 그림은 drawer 용으로 클릭 가능) */
   #viewport { user-select: none; -webkit-user-select: none; }
   /* 노드 박스는 화면에 그리지 않는다: 투명 hit area 만 있고, 상태(선택/이동/신규)는 글자 색으로만 표시 */
   .node rect.hit { fill: transparent; stroke: none; }
   .node rect.hit.dbg { stroke: #888; stroke-width: 1; stroke-dasharray: 3 2; }
   .node text { fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
-  .node:hover text.t { fill: var(--target); }   /* hover: 문장 색만 바뀐다 (형광펜/밑줄 없음) */
+  .node:hover text.t { fill: var(--seed); }   /* hover: 문장 색만 빨강(--seed)으로 바뀐다 (형광펜/밑줄 없음). 선택(.target)은 아래 규칙대로 파랑 유지 */
   .node.target text.t { fill: var(--target); }   /* 선택: 색만 (밑줄 없음) */
   .node.moved text.t { fill: var(--moved); }
   .node.fresh text.t { fill: var(--new); }
@@ -149,16 +178,19 @@
   /* 출력 미리보기: 80mm 논리 폭 종이. 모든 값은 config PRINT 에서 app.js 가 --print-* 변수로 주입한다 (임시값; archive PNG 렌더러도 같은 config 를 읽는다) */
   #print-preview { width: min(560px, 94vw); max-height: 92vh; overflow: auto; }
   #print-sheet { width: calc(var(--print-width-mm) * 1mm); margin: 0 auto; background: #fff; color: #000; outline: 1px solid var(--panel-line);
-                 padding: calc(var(--print-padding-y-mm) * 1mm) calc(var(--print-padding-x-mm) * 1mm); word-break: keep-all; overflow-wrap: anywhere; }
-  #ps-title { text-align: center; font-weight: var(--print-title-weight); font-size: calc(var(--print-title-size-mm) * 1mm); line-height: var(--print-title-line-height); }
-  #ps-plant { display: block; max-width: 100%; max-height: calc(var(--print-image-max-height-mm) * 1mm); width: auto; height: auto; object-fit: contain; background: #fff;
-              margin: calc(var(--print-gap-title-image-mm) * 1mm) auto 0; }
+                 padding: calc(var(--print-padding-y-mm) * 1mm) calc(var(--print-padding-x-mm) * 1mm) calc(var(--print-padding-bottom-mm) * 1mm); word-break: keep-all; overflow-wrap: anywhere; }
+  #ps-caption { width: calc(var(--print-image-width-mm) * 1mm); max-width: 100%; margin: 0 auto calc(var(--print-gap-caption-image-mm) * 1mm); text-align: center; font-weight: var(--print-caption-weight); font-size: calc(var(--print-caption-size-mm) * 1mm); line-height: var(--print-caption-line-height); }   /* 사진 바로 위, 사진과 같은 폭 / 같은 왼쪽 끝 */
+  #ps-caption[hidden] { display: none; }
+  #ps-credit { width: calc(var(--print-image-width-mm) * 1mm); max-width: 100%; margin: calc(var(--print-gap-image-credit-mm) * 1mm) auto 0; text-align: center; font-weight: var(--print-caption-weight); font-size: calc(var(--print-credit-size-mm) * 1mm); line-height: var(--print-caption-line-height); }   /* 사진 바로 아래 출처 */
+  #ps-credit[hidden] { display: none; }
+  #ps-plant { display: block; width: calc(var(--print-image-width-mm) * 1mm); max-width: 100%; height: auto; margin: 0 auto; background: #fff; }   /* 폭 50mm 고정, 종횡비 유지, 가운데 (80mm 용지에서 좌우 15mm) */
   #ps-plant[hidden] { display: none; }
-  #ps-body { margin-top: calc(var(--print-gap-image-body-mm) * 1mm); font-size: calc(var(--print-body-size-mm) * 1mm); line-height: var(--print-body-line-height); text-align: left; }
+  #ps-body { margin-top: calc(var(--print-gap-image-body-mm) * 1mm); font-weight: var(--print-body-weight); font-size: calc(var(--print-body-size-mm) * 1mm); line-height: var(--print-body-line-height); text-align: left; }
   #ps-body p { margin: 0 0 calc(var(--print-gap-sentence-mm) * 1mm); }
   #ps-body p:last-child { margin-bottom: 0; }
-  #ps-attr { margin-top: calc(var(--print-gap-body-attribution-mm) * 1mm); font-size: calc(var(--print-attribution-size-mm) * 1mm); line-height: var(--print-attribution-line-height); color: var(--print-attribution-color); }
+  #ps-attr { margin-top: calc(var(--print-gap-body-attribution-mm) * 1mm); font-weight: var(--print-attribution-weight); font-size: calc(var(--print-attribution-size-mm) * 1mm); line-height: var(--print-attribution-line-height); color: var(--print-attribution-color); }
   #ps-attr[hidden] { display: none; }
+  #ps-foot { margin-top: calc(var(--print-gap-footer-mm) * 1mm); text-align: left; font-weight: var(--print-footer-weight); font-size: calc(var(--print-footer-size-mm) * 1mm); line-height: var(--print-footer-line-height); }
   .actions { display: flex; gap: 8px; align-items: center; }
   .actions .spacer { flex: 1; }
   .notice { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: transparent; }   /* 안내 popup 뒤: 흐림 없음 (전체 화면을 덮어 클릭만 막는다) */
@@ -179,7 +211,24 @@
   <main id="viewport"><div id="world"><svg id="tree" xmlns="http://www.w3.org/2000/svg"></svg><svg id="floating-seeds" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg></div></main>
   <div id="server-status" role="status" aria-live="polite" hidden></div>   <!-- 서버 장애 시에만 표시. 문구는 config UI_TEXT.SERVER_DOWN -->
   <div id="logo"></div>   <!-- 문구는 config SITE_TITLE (출력물과 공유) -->
-  <div id="server-indicator" aria-label="서버 사용량" role="img"></div>
+  <div id="solar-status">
+    <div id="solar-info" aria-label="태양광 서버 상태"></div>   <!-- src/solar-status.js 가 5줄을 채운다 (평소 숨김, 태양 hover 시 표시) -->
+    <div id="server-indicator" aria-label="서버 사용량" role="img"></div>
+  </div>
+  <div id="zoom-control" role="group" aria-label="화면 확대 / 축소">   <!-- assets/icons/plus-minus.svg 의 path 를 그대로 inline (테마 색만 CSS 변수로). 버튼 2개가 위 / 아래 반쪽 위에 투명하게 겹친다. src/app.js 가 동작을 건다 -->
+    <svg viewBox="0 0 71.5346 130.379" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs><clipPath id="zc-cap"><path d="M 35.539062 110.640625 C 25.328125 110.640625 17.046875 102.359375 17.046875 92.148438 L 17.046875 36.671875 C 17.046875 26.460938 25.328125 18.179688 35.539062 18.179688 C 45.753906 18.179688 54.03125 26.460938 54.03125 36.671875 L 54.03125 92.148438 C 54.03125 102.359375 45.753906 110.640625 35.539062 110.640625"/></clipPath></defs>
+      <path class="zc-fill" d="M 35.539062 110.640625 C 25.328125 110.640625 17.046875 102.359375 17.046875 92.148438 L 17.046875 36.671875 C 17.046875 26.460938 25.328125 18.179688 35.539062 18.179688 C 45.753906 18.179688 54.03125 26.460938 54.03125 36.671875 L 54.03125 92.148438 C 54.03125 102.359375 45.753906 110.640625 35.539062 110.640625"/>
+      <g clip-path="url(#zc-cap)"><rect class="zc-half zc-plus-bg" x="0" y="0" width="71.5346" height="64.41"/><rect class="zc-half zc-minus-bg" x="0" y="64.41" width="71.5346" height="66"/></g>
+      <path class="zc-line" stroke-width="1" stroke-miterlimit="10" d="M -0.0005375 -0.000625 C -10.211475 -0.000625 -18.492725 8.280625 -18.492725 18.491562 L -18.492725 73.968125 C -18.492725 84.179062 -10.211475 92.460312 -0.0005375 92.460312 C 10.214306 92.460312 18.49165 84.179062 18.49165 73.968125 L 18.49165 18.491562 C 18.49165 8.280625 10.214306 -0.000625 -0.0005375 -0.000625 Z" transform="matrix(1, 0, 0, -1, 35.5396, 110.64)"/>
+      <path class="zc-line" stroke-width="1" stroke-miterlimit="10" d="M 0.00150625 -0.00015625 L 19.575725 -0.00015625" transform="matrix(1, 0, 0, -1, 25.7524, 64.41)"/>
+      <path class="zc-line" stroke-width="3" stroke-miterlimit="10" d="M -0.0005375 0.00183125 L -0.0005375 -18.6427" transform="matrix(1, 0, 0, -1, 35.5396, 31.8573)"/>
+      <path class="zc-line" stroke-width="3" stroke-miterlimit="10" d="M -0.001325 -0.0012875 L -18.64195 -0.0012875" transform="matrix(1, 0, 0, -1, 44.8607, 41.1784)"/>
+      <path class="zc-line" stroke-width="3" stroke-miterlimit="10" d="M 0.00150625 -0.0008375 L 19.575725 -0.0008375" transform="matrix(1, 0, 0, -1, 25.7524, 87.0851)"/>
+    </svg>
+    <button type="button" id="zoom-in" aria-label="확대"></button>
+    <button type="button" id="zoom-out" aria-label="축소"></button>
+  </div>
   <!-- SEED 정보 drawer: stage 위에 떠 있는 overlay (TREE canvas / 스크롤 / layout 과 무관). 내용은 src/seeds.js 데이터 -->
   <aside id="seed-drawer" hidden data-open="false" aria-label="식물 정보">
     <header><button type="button" id="seed-drawer-close" aria-label="닫기">×</button></header>
@@ -196,7 +245,7 @@
 <dialog id="print-preview">
   <h3>출력 미리보기 (개발용)</h3>
   <!-- 실제 출력 영역(#print-sheet)만 PNG 가 된다. 아래 debug / 버튼 / 알림은 개발 UI 라서 인쇄·PNG 에 들어가지 않는다 -->
-  <div id="print-sheet"><div id="ps-title"></div><img id="ps-plant" alt="" hidden><div id="ps-body"></div><div id="ps-attr" hidden></div></div>
+  <div id="print-sheet"><div id="ps-caption" hidden></div><img id="ps-plant" alt="" hidden><div id="ps-credit" hidden></div><div id="ps-body"></div><div id="ps-attr" hidden></div><div id="ps-foot"></div></div>
   <div class="rel-box" style="margin-top:12px"><div class="meta" style="font-weight:700">debug · 인쇄되지 않음</div><div id="pv-debug" class="meta"></div></div>
   <div id="pv-status" class="meta" style="margin-top:8px"></div>
   <div class="actions" style="margin-top:10px"><span class="spacer"></span><button type="button" id="pv-save" class="primary">PNG + 기록 저장</button><button type="button" id="pv-close">닫기</button></div>
@@ -236,6 +285,7 @@
 <script src="src/sway.js"></script>
 <script src="src/auth-client.js"></script>
 <script src="src/tree-repository.js"></script>
+<script src="src/solar-status.js"></script>
 <script src="src/app.js"></script>
 </body>
 </html>
