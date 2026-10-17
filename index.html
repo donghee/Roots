@@ -151,8 +151,7 @@
   .node rect.hit { fill: transparent; stroke: none; }
   .node rect.hit.dbg { stroke: #888; stroke-width: 1; stroke-dasharray: 3 2; }
   .node text { fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
-  .node:hover text.t { fill: var(--seed); }   /* hover: 문장 색만 빨강(--seed)으로 바뀐다 (형광펜/밑줄 없음). 선택(.target)은 아래 규칙대로 파랑 유지 */
-  .node.target text.t { fill: var(--target); }   /* 선택: 색만 (밑줄 없음) */
+  .node:hover text.t { fill: var(--seed); }   /* hover: 문장 색만 빨강(--seed)으로 바뀐다 (형광펜/밑줄 없음). 선택(.target)은 색을 바꾸지 않는다 — class 는 내부용으로만 남는다 */
   .node.moved text.t { fill: var(--moved); }
   .node.fresh text.t { fill: var(--new); }
   #mode-link, #solver-link, #font-link { color: var(--target); font-size: 12px; }
