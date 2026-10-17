@@ -21,8 +21,7 @@
     },
     FONT_FAMILY: 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif',   // UI(패널/로고) 전용. 문장 node 는 NODE_FONT_STACKS
     FONT_SIZE: 13,
-    FONT_WEIGHT: 400,         // 일반 노드
-    SEED_FONT_WEIGHT: 700,    // SEED(루트) — 폭 측정도 이 굵기로 한다
+    FONT_WEIGHT: 500,         // 모든 노드 (SEED root 측정 포함) (순바탕 Medium — 400 face 가 없어 브라우저 자동 매칭에 기대지 않고 500 으로 명시)
     LINE_HEIGHT: 19,
     TEXT_ALIGN: 'center',     // 렌더링 전용 (줄은 레이아웃에서 이미 나뉘어 있다)
     SEED_TEXT: 'SEED',

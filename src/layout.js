@@ -111,7 +111,7 @@
      */
     _layoutText(node) {
       const c = this.cfg;
-      const weight = node.parentId === null ? c.SEED_FONT_WEIGHT : c.FONT_WEIGHT;
+      const weight = c.FONT_WEIGHT;
       const m = (s) => this.measure(s, weight);
       if (node.parentId === null && !node.text) { node.lines = []; node.fontWeight = weight; node.w = 0; node.h = 0; return; }   // 문장 없는 SEED root = 크기 0 anchor
       const inner = c.NODE_WIDTH - 2 * c.NODE_PAD;

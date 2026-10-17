@@ -17,7 +17,7 @@
     if (w === undefined) { mctx.font = `${wt} ${CFG.FONT_SIZE}px ${fontFamily}`; w = mctx.measureText(s).width; mcache.set(key, w); }
     return w;
   };
-  if (document.fonts && document.fonts.load) Promise.all([400, 500, 700].map((w) => document.fonts.load(`${w} ${CFG.FONT_SIZE}px ${fontFamily}`, '가나다abc').catch(() => null))).then(() => mcache.clear());   // 웹폰트(순바탕) 로딩 전에 잰 폭을 버린다
+  if (document.fonts && document.fonts.load) Promise.all([document.fonts.load(`${CFG.FONT_WEIGHT} ${CFG.FONT_SIZE}px ${fontFamily}`, '가나다abc').catch(() => null)]).then(() => mcache.clear());   // 웹폰트(순바탕) 로딩 전에 잰 폭을 버린다
   const toTree = (json) => D.treeFromJSON(json, search, measure);
   let tree = null, rows = [], prints = [], printsFailed = false, canWrite = true;   // 이 코드는 admin-gate.js 가 admin role 을 확인한 뒤에만 불러온다. 이후 권한을 잃으면 refreshAuth 가 화면을 다시 게이트로 돌린다
 

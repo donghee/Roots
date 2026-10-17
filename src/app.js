@@ -658,7 +658,7 @@
    *  CDN 이 느리거나 실패해도 timeoutMs 뒤에는 그대로 진행한다 (문장은 serif 로 보인다). */
   const loadNodeFonts = (timeoutMs) => {
     if (!(document.fonts && document.fonts.load)) return Promise.resolve();
-    const all = Promise.all([400, 500, 700].map((w) => document.fonts.load(`${w} ${CFG.FONT_SIZE}px ${NODE_FONT_FAMILY}`, '가나다abc').catch(() => null)));
+    const all = Promise.all([document.fonts.load(`${CFG.FONT_WEIGHT} ${CFG.FONT_SIZE}px ${NODE_FONT_FAMILY}`, '가나다abc').catch(() => null)]);
     return Promise.race([all, new Promise((r) => setTimeout(r, timeoutMs))]);
   };
   async function boot() {

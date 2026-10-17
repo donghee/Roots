@@ -55,7 +55,7 @@ test('줄바꿈 일관성: 모든 줄이 내부 폭 안에 들어가고 box 폭�
   const t = mk();
   for (let i = 0; i < 30; i++) t.addChild(pick(t.order).id, { text: pick(i % 2 ? LONGS : SHORTS) });
   for (const n of t.order) {
-    const wt = n.parentId === null ? CFG.SEED_FONT_WEIGHT : CFG.FONT_WEIGHT;
+    const wt = CFG.FONT_WEIGHT;
     const widest = Math.max(...n.lines.map((ln) => measure(ln, wt)));
     assert.ok(widest <= MAXW - 2 * PAD + 1e-9, 'line fits: ' + n.text);
     assert.strictEqual(n.w, Math.min(MAXW, Math.ceil(widest) + 2 * PAD));
@@ -63,12 +63,12 @@ test('줄바꿈 일관성: 모든 줄이 내부 폭 안에 들어가고 box 폭�
   }
 });
 
-test('굵기: SEED(700)는 bold 폭으로 측정된다', () => {
+test('굵기: SEED 도 일반 문장과 같은 FONT_WEIGHT(500)로 측정된다', () => {
   const t = mk();
   const seedN = t.nodes.get(t.roots[0]);
-  assert.strictEqual(seedN.fontWeight, CFG.SEED_FONT_WEIGHT);
-  assert.strictEqual(seedN.w, Math.ceil(measure('SEED', 700)) + 2 * PAD);
-  assert.ok(seedN.w > Math.ceil(measure('SEED', 400)) + 2 * PAD);
+  assert.strictEqual(seedN.fontWeight, CFG.FONT_WEIGHT);
+  assert.strictEqual(CFG.SEED_FONT_WEIGHT, undefined);
+  assert.strictEqual(seedN.w, Math.ceil(measure('SEED', CFG.FONT_WEIGHT)) + 2 * PAD);
 });
 
 test('이름은 박스 크기에 영향이 없고 데이터로 보존된다(JSON 왕복)', () => {
