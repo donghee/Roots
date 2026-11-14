@@ -325,8 +325,8 @@
       const ns = [...t.nodes.values()].filter((n) => !n.deleted && n.w > 0), W = cv.width, H = cv.height, ctx = cv.getContext('2d');
       const minX = Math.min(...ns.map((n) => n.x - n.w / 2)), maxX = Math.max(...ns.map((n) => n.x + n.w / 2)), minY = Math.min(...ns.map((n) => n.y)), maxY = Math.max(...ns.map((n) => n.y + n.h));
       const k = Math.min((W - 20) / (maxX - minX), (H - 20) / (maxY - minY)), X = (x) => 10 + (x - minX) * k, Y = (y) => H - 10 - (y - minY) * k;
-      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
-      for (const n of ns) { if (!n.parentId) continue; const p = t.nodes.get(n.parentId); if (!p) continue; ctx.beginPath(); ctx.moveTo(X(p.x), Y(p.y + p.h)); ctx.lineTo(X(n.x), Y(n.y)); ctx.stroke(); }
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.strokeStyle = '#000'; ctx.lineWidth = 0.6;
+      for (const n of ns) { if (!n.parentId) continue; const bz = t.branchBezier(n); ctx.beginPath(); ctx.moveTo(X(bz[0][0]), Y(bz[0][1])); ctx.bezierCurveTo(X(bz[1][0]), Y(bz[1][1]), X(bz[2][0]), Y(bz[2][1]), X(bz[3][0]), Y(bz[3][1])); ctx.stroke(); }   // 실제 가지 곡선
       for (const n of ns) { ctx.fillStyle = n.parentId ? '#ddd' : '#000'; ctx.fillRect(X(n.x - n.w / 2), Y(n.y + n.h), Math.max(1, n.w * k), Math.max(1, n.h * k)); }
     };
     btnShuffle.addEventListener('click', async () => {
@@ -334,19 +334,26 @@
       try {
         await fontsReady;
         const cur = await repo.resync(), version = repo.version;
-        const typed = parseInt(seedIn.value, 10) > 0;   // 시드를 직접 넣으면 그 시드 하나만 시도, 비우면 조건을 만족하는 배치가 나올 때까지 무작위 시드로 최대 6번 시도
-        let seed = typed ? Math.min(999999, parseInt(seedIn.value, 10)) : 1 + Math.floor(Math.random() * 999999), r = null;
-        for (let attempt = 1; attempt <= (typed ? 1 : 6); attempt++) {
-          seedIn.value = seed; rlMsg('배치를 계산하는 중… (시드 ' + seed + (typed ? '' : ', ' + attempt + '/6번째 시도') + ')');
+        const typed = parseInt(seedIn.value, 10) > 0, limit = parseInt($('#rl-limit').value, 10) || 0;
+        // 시드를 직접 넣으면 그 시드 하나만. 비우면 조건을 만족하는 배치가 나올 때까지 최대 6번 시도
+        let seed = typed ? Math.min(999999, parseInt(seedIn.value, 10)) : 1 + Math.floor(Math.random() * 999999), r = null, best = null, lastErr = '', okCount = 0;
+        const maxAttempts = typed ? 1 : 6;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          seedIn.value = seed; rlMsg('배치를 계산하는 중… (시드 ' + seed + (typed ? '' : ', ' + attempt + '/' + maxAttempts + '번째 시도') + ')');
           await new Promise((res) => setTimeout(res, 30));
-          r = window.PlantTreeRelayout.relayout({ treeJSON: cur, seed, measure, maxLengthPx: parseInt($('#rl-limit').value, 10) || 0, Layout: window.PlantTreeLayout, CFG, Seeds: window.PlantTreeSeeds, Floating: window.PlantTreeFloatingSeeds });
-          if (r.ok) break;
+          const common = { treeJSON: cur, seed, measure, Layout: window.PlantTreeLayout, CFG, Seeds: window.PlantTreeSeeds, Floating: window.PlantTreeFloatingSeeds };
+          r = window.PlantTreeRelayout.relayout(Object.assign(common, { maxLengthPx: limit, seedSpacing: parseInt($('#rl-spacing').value, 10) || 0, crossCount: Math.max(0, Math.min(10, parseInt($('#rl-ncross').value, 10) || 0)) }));
+          if (r.ok) { okCount++; best = r; break; } else lastErr = r.error;
           seed = seed % 999999 + 1;
         }
-        if (!r.ok) { rlMsg('재배치하지 못했습니다: ' + r.error); return; }
+        r = best;
+        if (!r) { rlMsg('재배치하지 못했습니다: ' + lastErr); return; }
         seed = r.report.seed;
         pending = { tree: r.tree, version, seed }; draw(r.preview); cv.hidden = false; btnApply.disabled = !canWrite;
-        rlMsg('시드 ' + seed + ' 미리보기 (문장 ' + r.report.sentences + '개, 가장 긴 뿌리 ' + r.report.maxLength + 'px / 제한 ' + (r.report.limit || '없음') + ', 겹침 ' + r.report.conflicts + ', 돌과 겹침 ' + (r.report.stoneOverlaps || 0) + '). 마음에 들면 [이 배치로 적용]을 누르세요. 아직 저장되지 않았습니다.');
+        const W = window.PlantTreeRelayout, mNow = W.metrics(tree, CFG.TRUNK_ABOVE_GROUND), mNew = W.metrics(r.preview, CFG.TRUNK_ABOVE_GROUND), cmp = $('#rl-compare');
+        const row = (label, m) => label.padEnd(12) + '폭 ' + String(m.width).padStart(5) + 'px · 가장 깊은 문장 ' + String(m.maxLength).padStart(4) + 'px · 가장 긴 런 ' + String(m.longestRun).padStart(5) + 'px · 끼어든 문장 ' + String(m.interleaved).padStart(3) + ' · 같은 식물 교차 ' + String(m.crossSame).padStart(3) + ' · 다른 식물 교차 ' + String(m.crossOther).padStart(4) + ' · 침범한 식물 쌍 ' + m.overlapPairs;
+        cmp.textContent = row('현재 TREE', mNow) + '\n' + row('미리보기', mNew); cmp.hidden = false;
+        rlMsg('시드 ' + seed + ' 미리보기 (문장 ' + r.report.sentences + '개, 배치 실패 0, 겹침 ' + r.report.conflicts + '). 마음에 들면 [이 배치로 적용]을 누르세요. 아직 저장되지 않았습니다.');
         seedIn.value = '';   // 다음 [섞어 보기]는 새 무작위 시드 (번호를 넣으면 그 번호)
       } catch (e) { rlMsg('재배치하지 못했습니다: ' + e.message); } finally { btnShuffle.disabled = !canWrite; }
     });

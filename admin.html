@@ -33,11 +33,14 @@
   <p class="meta">문장 내용 · 잠금 · 사진은 그대로 두고, 각 뿌리 안에서 문장이 달리는 가지 구성을 섞어 새 형태를 만듭니다. [섞어 보기]로 미리 본 뒤 마음에 들면 [적용]을 누르세요. 적용 직전 현재 상태는 자동 백업됩니다. 같은 시드 번호는 같은 모양입니다.</p>
   <div class="controls">
     <label>시드 <input id="rl-seed" type="number" min="1" max="999999" step="1" style="width:90px"></label>
-    <label>뿌리 길이 제한(px) <input id="rl-limit" type="number" min="200" max="5000" step="50" value="600" style="width:80px"></label>
+    <label>다른 식물로 뻗는 문장 수 <input id="rl-ncross" type="number" min="0" max="10" step="1" value="2" style="width:50px"></label>
+    <label>SEED 간격(px) <input id="rl-spacing" type="number" min="0" max="1000" step="20" placeholder="현재 유지" style="width:90px"></label>
+    <label>뿌리 길이 제한(px) <input id="rl-limit" type="number" min="200" max="5000" step="50" value="600" placeholder="제한 없음" style="width:80px"></label>
     <button type="button" id="rl-shuffle">섞어 보기</button>
     <button type="button" id="rl-apply" disabled>이 배치로 적용</button>
   </div>
   <p id="rl-msg" class="empty" hidden></p>
+  <pre id="rl-compare" class="meta" hidden style="white-space:pre-wrap"></pre>
   <canvas id="rl-canvas" width="900" height="420" hidden style="width:100%;max-width:900px;border:1px solid #000;background:#fff"></canvas>
 </section>
 
