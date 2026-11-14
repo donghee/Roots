@@ -285,7 +285,6 @@
     CANVAS_MARGIN: 80,
     ROOTS_TOP_MARGIN: 70,   // roots: 메인 화면에서 캔버스 맨 위 ~ SEED 아이콘 위쪽 여백(world px). 뿌리 배치를 위한 값 — 화면을 보며 조정
     CANVAS_BOTTOM_MARGIN: 9.3,   // 메인 화면: 가로선 아래 씨앗 아이콘 ~ 캔버스 바닥 사이 여백 = (이 값 + 8) × VIEW_SCALE(기준 1.2) ≈ 22.5 화면 px (이전 17 → 32.5 화면 px 보다 10px 적다).
-    CANVAS_BOTTOM_MARGIN_LAB: 17,   // Layout Lab(admin iframe)은 기존 값 그대로.
 
     // ── UI ───────────────────────────────────────────────────
     SHOW_DELETED_TEXT: false,   // soft-deleted 문장 text 표시 (false = 숨김). collision 정책과 무관한 렌더 전용

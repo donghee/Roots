@@ -401,12 +401,6 @@
     } catch (e) { rMsg('서버에 연결할 수 없습니다. (TREE 는 그대로입니다.)'); } finally { btn.disabled = !canWrite; }
   });
 
-  // ── 개발 도구: Layout Lab 은 열었을 때만 불러온다 (iframe → index.html?lab=1; 상대 URL 이라 접속한 origin 그대로). participant 화면에는 Lab 코드가 없다 ──
-  const devTools = $('#dev-tools'), labFrame = $('#lab-frame');
-  const loadLab = () => { if (!labFrame.getAttribute('src')) labFrame.setAttribute('src', 'index.html?lab=1'); };
-  devTools.addEventListener('toggle', () => { if (devTools.open) loadLab(); });
-  if (location.hash === '#lab') devTools.open = true;
-
   for (const id of ['#s-tree', '#s-deleted', '#s-lock', '#s-author']) $(id).addEventListener('change', renderSentences);
   $('#s-query').addEventListener('input', renderSentences);
   $('#p-tree').addEventListener('change', renderPrints);

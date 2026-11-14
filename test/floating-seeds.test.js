@@ -99,7 +99,7 @@ test('연결(정적): seedSvg 필드 / 가로선 아래 씨앗 hover scale 1.3 (
   assert.ok(!/pointerover|mouseover|mouseenter|pointerenter/.test(app), 'hover 로 drawer 를 열지 않는다 (click 만)');
   assert.ok(/drawer\.open\(sg\.dataset\.id\)/.test(app) && /floatSvg\.addEventListener\('click'[\s\S]*drawer\.open\(el\.dataset\.seed\)/.test(app));   // 같은 drawer 하나
   const click = app.match(/floatSvg\.addEventListener\('click'[^\n]*\n/)[0]; assert.ok(!/openEditor|targetId|render\(|addChild|save\(/.test(click), '공중 씨앗 click 은 drawer 만');
-  assert.ok(/ENABLE_FLOATING_SEEDS && !labMode/.test(app), 'Layout Lab 에는 없음');
+  assert.ok(/floatOn = CFG\.ENABLE_FLOATING_SEEDS;/.test(app), '공중 씨앗 표시 조건');
   const fl = read('src/floating-seeds.js').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''); assert.ok(!/localStorage|fetch\(|require\(/.test(fl), '저장 / 서버 / layout 의존 없음');
   assert.ok(!/floating/i.test(read('server.py')), 'server 무관');
 });

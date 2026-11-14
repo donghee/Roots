@@ -55,8 +55,7 @@
   let prevCanvas = null, frameState = null;   // frameState: camera(ox/폭/높이) — 초기화/불러오기에서만 null 로 리셋(= 다시 framing)
 
   // ── 저장 layer: 서버(SQLite) 우선, localStorage fallback (src/tree-repository.js). 비기본 변형(?nodeSize/solver/font)은 localStorage 만 쓴다 ──
-  const labMode = (() => { try { return new URLSearchParams(location.search).has('lab') && window.parent !== window && /\/admin\.html$/.test(window.parent.location.pathname); } catch (e) { return false; } })();
-  const Auth = window.PlantTreeAuth, authRole = labMode ? 'admin' : 'write';   // Layout Lab(admin 의 iframe)은 admin token. participant 화면은 'write' = participant token (없으면 admin token) — admin 도 같은 작성 흐름
+  const Auth = window.PlantTreeAuth, authRole = 'write';   // 'write' = participant token (없으면 admin token) — admin 도 같은 작성 흐름
   const isDefaultVariant = NODE_MODE === 'measured' && SOLVER === CFG.INSERT_SOLVER && NODE_FONT === CFG.NODE_FONT;
   const repo = window.PlantTreeRepository.createRepository({ storage: localStorage, storageKey: STORAGE_KEY, serverEnabled: isDefaultVariant, strictOffline: true, getToken: () => Auth.getToken(authRole) });   // strictOffline: 서버가 확인한 TREE 만 localStorage(cache)에 쓴다
   let booted = false, conflictPending = false;
@@ -65,7 +64,7 @@
   //  finalScale = baseScale × userZoom. baseScale = CSS viewport 폭 기준 (src/viewport.js responsiveScale, 모든 role 공통), userZoom = + / − 버튼 (새로고침하면 1). 창 크기가 바뀌어도 userZoom 은 유지된다.
   const calcBaseScale = () => Viewport.responsiveScale(window.innerWidth, CFG.VIEW_SCALE, CFG.VIEW_SCALE_BASE_WIDTH);
   let userZoom = 1;
-  const calcViewScale = () => labMode ? 1 : calcBaseScale() * userZoom;
+  const calcViewScale = () => calcBaseScale() * userZoom;
   let viewScale = calcViewScale();
   $('#world').style.zoom = viewScale;
   const parseTree = (json) => { try { if (!json) return null; return PlantTree.fromJSON(json, { measure, nodeMode: NODE_MODE, solver: SOLVER }); } catch (e) { return null; } };
@@ -201,11 +200,11 @@
 
   function render() { if (anim) { draw(false); return; } draw(true); }   // 애니메이션 중 다시 그리기 요청(선택 변경/resize)은 현재 프레임을 유지
 
-  const isBlank = (n) => !labMode && !!n.parentId && !String(n.text).trim();   // 빈 문장 node (admin 입력 대기 중인 intro): participant 화면에서는 그리지 않고 클릭도 없다. Layout Lab 은 node 가 있는지 보여야 하므로 placeholder 로 그린다
+  const isBlank = (n) => !!n.parentId && !String(n.text).trim();   // 빈 문장 node (admin 입력 대기 중인 intro): participant 화면에서는 그리지 않고 클릭도 없다.
 
   function draw(withPanel) {
     if (!anim) tree.recompute();
-    const M = CFG.CANVAS_MARGIN, Mt = labMode ? CFG.CANVAS_BOTTOM_MARGIN_LAB : CFG.ROOTS_TOP_MARGIN, dbg = dev.dbg;   // Mt: 캔버스 맨 위 ~ SEED 아이콘 위쪽 여백 (메인은 상단 타이틀 아래). M: 가장 깊은 문장 아래 여백
+    const M = CFG.CANVAS_MARGIN, Mt = CFG.ROOTS_TOP_MARGIN, dbg = dev.dbg;   // Mt: 캔버스 맨 위 ~ SEED 아이콘 위쪽 여백 (메인은 상단 타이틀 아래). M: 가장 깊은 문장 아래 여백
     const b = tree.bounds();
     const geo = seedGeom(tree.nodes.get(tree.roots[0]));
     const below = Math.max(0, -geo.iconBottom) + 8;      // data y=0 의 화면 위쪽(가로선 / SEED 아이콘 영역)에 필요한 높이
@@ -265,9 +264,8 @@
       let g = `<g class="${cls}" data-id="${n.id}"${op < 1 ? ` opacity="${op.toFixed(3)}"` : ''} transform="translate(${X(pos[0] - n.w / 2)},${Y(pos[1])})">` +
         `<g class="sway-node" style="${Sway.nodeStyle(Sway.nodeParams(n.id, n.y / Math.max(treeH.get(rn), 1), SW))}">` +   // 글씨 + 시각 요소를 한 묶음으로 (sway 는 이 묶음에만 걸린다; 바깥 g 의 transform 속성은 그대로)
         `<rect class="hit${dbg ? ' dbg' : ''}" width="${n.w}" height="${n.h}"/>`;
-      const blankLab = labMode && !String(n.text).trim();   // Lab 전용: 빈 intro 의 placeholder
-      (blankLab ? ['(빈 첫 문장)'] : n.lines).forEach((ln, i) => {
-        g += `<text class="t"${blankLab ? ' opacity="0.4"' : ''} font-weight="${n.fontWeight}" x="${n.w / 2}" y="${CFG.NODE_PAD + CFG.LINE_HEIGHT * (i + 0.5)}">${esc(ln)}</text>`;
+      n.lines.forEach((ln, i) => {
+        g += `<text class="t" font-weight="${n.fontWeight}" x="${n.w / 2}" y="${CFG.NODE_PAD + CFG.LINE_HEIGHT * (i + 0.5)}">${esc(ln)}</text>`;
       });
       bufN.set(rn, bufN.get(rn) + g + '</g></g>');
     }
@@ -278,7 +276,7 @@
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.innerHTML = out;
     // 기준선을 화면 맨 위(y=0)에 둔다: 좌표 / layout 은 그대로 두고, svg 를 gy 만큼 위로 당겨 기준선 위쪽(SEED 아이콘 영역)을 화면 밖(스크롤로도 못 가는 음수 영역)에 둔다. 코드 / 데이터는 그대로 — CFG.GROUND_AT_TOP = false 면 이전 화면.
-    const cut = !labMode && CFG.GROUND_AT_TOP ? gy : 0;
+    const cut = CFG.GROUND_AT_TOP ? gy : 0;
     svg.style.marginTop = cut ? -cut + 'px' : ''; floatSvg.style.top = cut ? -cut + 'px' : '';
     floatState = { ox, width, height, X, Y, gy, cut, ready: !anim };
 
@@ -294,7 +292,7 @@
 
   // ── 공중 씨앗 (visual / click only): TREE 와 분리된 #floating-seeds layer. TREE JSON · 저장 · solver 와 무관하다. 계산은 src/floating-seeds.js ──
   //  world(data) 좌표로 chunk 단위 생성: 보이는 chunk + buffer 만 그리고, 화면에서 멀어진 chunk 의 element 는 다음 갱신 때 사라진다 (DOM 이 쌓이지 않는다).
-  const Floating = window.PlantTreeFloatingSeeds, floatSvg = $('#floating-seeds'), floatOn = CFG.ENABLE_FLOATING_SEEDS && !labMode;
+  const Floating = window.PlantTreeFloatingSeeds, floatSvg = $('#floating-seeds'), floatOn = CFG.ENABLE_FLOATING_SEEDS;
   let floatState = null, floatKey = '', floatCache = new Map();
   const NO_TREE = { rects: [] };   // 씨앗 위치 계산에는 TREE 장애물을 쓰지 않는다 (문장이 씨앗을 피한다. 반대가 아니다)
   function updateFloating(force) {
@@ -348,9 +346,7 @@
     viewport.scrollTop = atTop ? 0 : cy * viewScale - ch / 2;
   }
   // ── 화면 zoom 컨트롤 (+ / −): userZoom 만 바꾼다. TREE 데이터 / layout / solver 와 무관 ──
-  const zoomEl = $('#zoom-control');
-  if (labMode) zoomEl.remove();
-  else {
+  {
     const Z = CFG.VIEW_ZOOM, zin = $('#zoom-in'), zout = $('#zoom-out'), EPS = 1e-9;
     const syncZoomButtons = () => { zin.disabled = userZoom >= Z.MAX - EPS; zout.disabled = userZoom <= Z.MIN + EPS; };
     const stepZoom = (f) => { userZoom = Math.min(Z.MAX, Math.max(Z.MIN, userZoom * f)); syncZoomButtons(); applyViewScale(); };
@@ -622,9 +618,9 @@
   floatSvg.addEventListener('click', (e) => { const el = e.target.closest('.floating-seed'); if (!el) return; e.stopPropagation(); drawer.open(el.dataset.seed); });
   svg.addEventListener('click', async (e) => {
     const icon = e.target.closest('.seed-icon-wrap');   // 씨앗 그림 → 식물 설명 drawer (문장 작성은 열지 않는다)
-    if (icon) { const sg = icon.closest('.node.seed'); if (sg) { drawer.open(sg.dataset.id); if (labMode) { targetId = sg.dataset.id; render(); } } return; }   // Lab 의 개발 패널만 targetId 를 쓴다
+    if (icon) { const sg = icon.closest('.node.seed'); if (sg) { drawer.open(sg.dataset.id); } return; }
     const g = e.target.closest('.node');
-    if (!g) { if (!labMode && targetId !== tree.roots[0] && tree.nodes.has(targetId) && tree.nodes.get(targetId).parentId) { editing = null; targetId = tree.rootOf(targetId); render(); } return; }   // 빈 곳을 누르면 선택 해제 (관람 화면만)
+    if (!g) { if (targetId !== tree.roots[0] && tree.nodes.has(targetId) && tree.nodes.get(targetId).parentId) { editing = null; targetId = tree.rootOf(targetId); render(); } return; }   // 빈 곳을 누르면 선택 해제 (관람 화면만)
     if (g.classList.contains('seed')) return;   // SEED root 는 문장이 아니다 (씨앗 그림 클릭은 위에서 drawer 로 처리)
     selectSentence(g.dataset.id);   // 누구나(token 없이) 문장을 선택할 수 있다 — 선택만 하고 아무것도 쓰지 않는다
   });
@@ -632,9 +628,8 @@
   // ── idle sway (visual only): 입력이 CFG.SWAY.IDLE_START_MS 동안 없으면 svg 에 class 'sway' 를 붙여 CSS animation 을 켠다. 입력이 있으면 즉시 떼고 원래 위치로 돌려보낸다.
   //    layout 좌표 / solver / 저장 데이터와 무관하다 (draw() 가 만든 wrapper 의 CSS transform 만 움직인다). 상세: src/sway.js, index.html 의 .sway-* CSS
   // ── 검색창 (오른쪽 상단 고정 UI; #world / 배율 밖). 입력 즉시 반영, 버튼 없음. layout / 좌표 / 스크롤은 건드리지 않는다 ──
-  { const box = $('#search'), inp = $('#search-input');
-    if (labMode) box.remove();
-    else inp.addEventListener('input', () => {
+  { const inp = $('#search-input');
+    inp.addEventListener('input', () => {
       searchTerm = inp.value.trim(); refreshFound();
       for (const g of svg.querySelectorAll('g.node[data-id]')) g.classList.toggle('found', found.has(g.dataset.id));
     }); }
@@ -647,7 +642,7 @@
     void svg.getBoundingClientRect();   // 잡아 둔 값을 먼저 적용(flush)
     els.forEach((el) => { el.style.transition = ''; el.style.transform = ''; });
   }
-  const swayCtl = !swayCfg.ENABLED || labMode ? null : window.PlantTreeSway.createIdleSway({   // Layout Lab(admin) 에는 적용하지 않는다
+  const swayCtl = !swayCfg.ENABLED ? null : window.PlantTreeSway.createIdleSway({
     idleMs: swayCfg.IDLE_START_MS,
     isBlocked: () => drawer.isOpen() || document.hidden || !!anim,   // drawer / 성장 애니메이션 중에는 시작하지 않는다 (popup 이 열려 있어도 뒤 화면은 계속 흔들린다)
     reducedMotion: () => !!(reducedMotionQ && reducedMotionQ.matches),   // prefers-reduced-motion: 시작하지 않는다 (CSS 도 이중으로 끈다)
@@ -661,18 +656,6 @@
     let lx = null, ly = null;   // 움직임이 없는 가짜 mousemove(layout 변화로 브라우저가 보내는 것)는 입력으로 보지 않는다
     for (const t of ['pointermove', 'mousemove']) window.addEventListener(t, (e) => { if (e.clientX === lx && e.clientY === ly) return; lx = e.clientX; ly = e.clientY; if (inPopup(e)) return; swayCtl.activity(); }, { passive: true, capture: true });
     swayCtl.start();
-  }
-
-  // ── Layout Lab (개발 도구): admin.html 의 iframe(index.html?lab=1)에서만 mount 한다. 일반 participant 실행에서는 파일도 불러오지 않고 handler 도 연결하지 않는다 ──
-  const loadScript = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load failed: ' + src)); document.head.appendChild(s); });
-  async function mountLab() {
-    for (const f of ['src/test-sentences.js', 'src/test-fixture.js', 'src/layout-lab.js']) await loadScript(f);
-    window.PlantTreeLayoutLab.mount({
-      dev, PlantTree, Seeds, measure, NODE_MODE, SOLVER, NODE_FONT, newTree, commit, cancelAnim, snapshotPositions, render, frameInitial, scrollToSeed,
-      get tree() { return tree; }, set tree(v) { tree = v; }, get targetId() { return targetId; }, set targetId(v) { targetId = v; },
-      get lastAdded() { return lastAdded; }, set lastAdded(v) { lastAdded = v; }, get lastReport() { return lastReport; }, get offline() { return offline; },
-      resetView() { prevCanvas = null; frameState = null; },   // 초기화 / 불러오기 후 camera 를 다시 framing
-    });
   }
 
   /** 순바탕 웹폰트(src/fonts.css)를 쓰기 전에 받는다: canvas measureText 는 로딩 전이면 fallback(serif) 폭을 돌려주므로, 측정(layout)보다 먼저 끝나야 렌더링과 측정이 같은 폰트가 된다.
@@ -691,7 +674,6 @@
     booted = true;
     render();
     frameInitial();
-    if (labMode) Auth.fetchRole('admin').then((info) => { if (Auth.canWrite(info, 'admin')) return mountLab(); }).catch((e) => console.error('Layout Lab', e));   // admin role 이 확인된 경우에만 Lab 을 불러온다
     if (isDefaultVariant) { if (repo.version === null) setOffline(true); setTimeout(monitor, CFG.CONNECTION.CHECK_INTERVAL_MS); }   // 서버 없이 시작해도 localStorage cache 로 읽기 전용 표시
   }
   boot();

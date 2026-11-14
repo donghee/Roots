@@ -198,7 +198,7 @@ test("client: 'write' role 확인 순서 — participant 유효 → participant 
 
 test('client 정적 검사: participant 는 participant token / Lab(admin iframe) 은 admin token, 권한 없음은 offline 이 아님, source 에 token 하드코딩 없음', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'src/app.js'), 'utf8');
-  assert.ok(/authRole = labMode \? 'admin' : 'write'/.test(app) && /getToken: \(\) => Auth\.getToken\(authRole\)/.test(app));
+  assert.ok(/authRole = 'write'/.test(app) && /getToken: \(\) => Auth\.getToken\(authRole\)/.test(app));
   assert.ok(/st === 'unauthorized' \|\| st === 'forbidden'/.test(app) && !/st === 'unauthorized'[^;]*setOffline/.test(app));
   assert.ok(/NO_WRITE_PERMISSION/.test(fs.readFileSync(path.join(__dirname, '..', 'src/config.js'), 'utf8')));
   for (const f of ['src/app.js', 'src/admin.js', 'src/auth-client.js', 'setup.html', 'server.py']) assert.ok(!/Bearer [A-Za-z0-9_-]{12,}/.test(fs.readFileSync(path.join(__dirname, '..', f), 'utf8')), f);
@@ -230,7 +230,7 @@ test('admin.html 정적 검사: 관리 UI 는 template 안 (mount 전에는 없�
   const html = read('admin.html'), gate = read('src/admin-gate.js'), adm = read('src/admin.js');
   const outside = html.replace(/<template[\s\S]*<\/template>/, '');
   for (const id of ['summary', 'sentences', 'backup', 'prints', 'dev-tools', 'lab-frame', 's-body']) assert.ok(!outside.includes('id="' + id + '"'), id + ' 는 template 밖에 없다');
-  assert.ok(html.includes('<template id="admin-template">') && html.includes('id="lab-frame"'));
+  assert.ok(html.includes('<template id="admin-template">') && !html.includes('id="lab-frame"'));
   assert.ok(!/<iframe[^>]*\ssrc=/.test(html));
   assert.deepStrictEqual([...outside.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]), ['src/auth-client.js', 'src/admin-gate.js'], 'mount 전에는 인증 코드와 게이트만 불러온다');
   assert.ok(/fetchRole\('admin'\)/.test(gate) && /canWrite\(info, 'admin'\)/.test(gate) && /src\/admin\.js/.test(gate) && /관리자 권한이 필요합니다\./.test(gate));

@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="src/popup.css">
 </head>
 <body>
-<!-- 관리자 UI 는 admin role 이 서버에서 확인된 뒤에만 아래 template 으로 mount 한다 (그 전에는 UI 도 데이터 fetch 도 Layout Lab iframe 도 없다).
+<!-- 관리자 UI 는 admin role 이 서버에서 확인된 뒤에만 아래 template 으로 mount 한다 (그 전에는 UI 도 데이터 fetch 도 없다).
      권한이 없으면 게이트 문구만 보인다. 관리 코드(admin.js 등)도 확인 뒤에 불러온다. -->
 <main id="gate" aria-live="polite"></main>
 <div id="admin-app" hidden></div>
@@ -133,14 +133,12 @@
 
 <section id="dev-tools-section" aria-label="개발 도구">
   <details id="dev-tools">
-    <summary>개발 도구 — Plant Tree · Layout Lab</summary>
+    <summary>개발 도구</summary>
     <div id="reset-box">
       <h3>미잠금 문장 초기화</h3>
       <p class="meta">개발 중 입력한 테스트 문장을 정리합니다. 잠기지 않은 문장만 삭제(soft delete)하고, 잠긴 문장과 그 상위 문장(연결 유지용)은 남깁니다. SEED 는 항상 유지합니다. 실행 전에 서버가 현재 상태를 backups 폴더에 백업합니다. 전시 운영 모드(server.py --exhibition)에서는 꺼져 있습니다.</p>
       <button type="button" id="r-reset">미잠금 문장 초기화…</button> <span id="r-msg" class="meta"></span>
     </div>
-    <p class="meta">layout / solver 진단용 도구입니다. 여기서 TREE 를 바꾸면(자식 추가 · 랜덤 · 초기화 · JSON 불러오기 · 테스트 문장) 실제 서버 TREE 에 저장됩니다 (version / 409 규칙 적용). 전시 중에는 사용하지 마세요.</p>
-    <iframe id="lab-frame" title="Plant Tree — Layout Lab"></iframe>
   </details>
 </section>
 </template>
