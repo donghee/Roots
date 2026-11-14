@@ -135,7 +135,7 @@ test('식물 이미지: SEED 별 경로 연결 / drawer 이미지·placeholder·
   const rel = findRelatedSentences({ tree: t, selectedNodeId: sel.id, newSentence: NEW, limit: 3, seeds: Seeds.byId });
   assert.ok(rel.some((r) => r.seedId !== 'seed-paulownia'), '다른 TREE 의 related 가 섞여 있어야 하는 사례');
   const c = Rel.composeOutput({ relatedSentences: rel, plant: Rel.plantOf(t, sel.id, Seeds.byId), selectedSentence: { id: sel.id, text: sel.text }, newSentence: { text: NEW } });
-  assert.deepStrictEqual(c.plant, { seedId: 'seed-paulownia', name: '갯오동나무 (가칭)', image: './assets/plants/paulownia.png' });
+  assert.deepStrictEqual(c.plant, { seedId: 'seed-paulownia', name: '뿌리 내릴 수 없는 땅의 힘', image: './assets/plants/paulownia.png' });
   assert.ok(!c.text.includes('assets') && !c.text.includes('.png'));
   assert.strictEqual(Rel.composeOutput({ relatedSentences: [], selectedSentence: { text: 'a' }, newSentence: { text: 'b' } }).plant, null);
 });

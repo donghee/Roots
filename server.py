@@ -27,11 +27,15 @@ plant-tree-design 로컬 서버 (표준 라이브러리만 사용).
      쓰기 요청은 `Authorization: Bearer <token>` 으로 역할을 판정한다.  viewer(token 없음) = GET 만.  participant = 새 child 문장 1개 추가(PUT /api/tree, 서버가 diff 검증)와 POST /api/save-print.
      admin = 전체 쓰기 (PUT /api/tree 전체 / POST /api/backup / POST /api/restore / POST /api/save-print).  token 이 하나도 설정되지 않으면 인증 없이 기존처럼 동작한다 (개발용; 시작 시 경고).
      401 = token 없음 / 틀림,  403 = 유효한 token 이지만 그 역할에 권한 없음 (또는 participant 가 허용되지 않은 변경),  409 = version conflict.
+ - POST /api/save-print 는 token 없이 누구나 호출할 수 있다 (공개 관람객 '위치 찾기' 출력; TREE 는 건드리지 않는다). print:true 는 한 번에 하나만, 직전 출력 뒤 print_min_interval(3초) 안에는 429 { reason:"busy" } 로 거절한다.
  - 읽기 정책: GET /api/tree 와 /api/role 은 token 없이 공개.  GET /api/prints* (출력 기록 PNG / JSON: 참여자 문장과 이름)는 admin 전용 (viewer 401, participant 403).
      프로젝트 폴더를 정적 serving 하지만 data/ (SQLite) · exports/ · backups/ · .git/ 은 정적으로 내보내지 않는다 (404) — 읽으려면 위 API 를 거쳐야 한다.
  - GET /api/seed-descriptions : 식물(SEED) drawer 설명 { ok, descriptions: { seedId: text } } (누구나 읽기).  PUT /api/seed-descriptions/<seedId> { description } : admin 전용 (식물 하나만 덮어쓴다). SQLite 테이블 seed_descriptions — TREE 와 별개.
  - GET /api/role : (읽기 전용) 현재 요청의 역할 { ok, role: "viewer"|"participant"|"admin"|"open", authRequired }. 틀린 token 이면 401. client 가 '권한 없음' 과 '서버 장애' 를 구분하는 데 쓴다.
  - 쓰기 endpoint 가 있으므로 기본으로 127.0.0.1 에만 bind 한다.
+ - 문장 잠금(locked): 잠긴 활성 문장은 삭제 / 제거할 수 없고, 새로 삭제되는 문장 아래에 활성 문장이 남아 있어도 안 된다 (모든 PUT 에 적용, 서버 검증). 수정 · 하위 문장 추가 · 재배치는 그대로 가능.
+     participant 는 locked 를 바꿀 수 없고 SEED 에 직접 첫 문장을 달 수 없다 (관리자만). 작성자 유형(authorType: admin / participant)은 서버가 요청 token 의 역할로 찍는다 (client 값 무시).
+     POST /api/reset-unlocked { baseVersion, dryRun? } : admin 전용 개발 도구. 잠기지 않은 문장을 (잠긴 문장의 상위 문장은 보호하고) 백업 후 soft delete. --exhibition 이면 403.
  - 쓰기 요청(PUT/POST)은 Host header 의 hostname 이 허용 목록에 있어야 한다 (DNS rebinding 방지). 기본 허용: localhost / 127.0.0.1 / ::1.
      LAN 에 공개할 때는 서버 컴퓨터의 LAN 주소를 명시한다 (여러 번 지정 가능, port 는 쓰지 않는다):
        python3 server.py --host 0.0.0.0 --allowed-host 172.30.1.97
@@ -48,6 +52,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib.parse import unquote
 from http import HTTPStatus
@@ -136,6 +141,11 @@ def init_db(db_path):
                      "seed_id TEXT PRIMARY KEY, "
                      "description TEXT NOT NULL, "
                      "updated_at TEXT NOT NULL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS sentence_photos ("      # 문장별 사진 1장 + 설명: TREE 와 별개의 metadata (node_id 별 한 행). 파일은 DB 옆 sentence-photos/ 폴더
+                     "node_id TEXT PRIMARY KEY, "
+                     "filename TEXT, "
+                     "caption TEXT NOT NULL DEFAULT '', "
+                     "updated_at TEXT NOT NULL)")
     finally:
         conn.close()
 
@@ -166,6 +176,115 @@ def put_description(db_path, seed_id, description):
     return updated_at
 
 
+# ── 문장별 사진 (관리자 등록 · 수정 · 교체 · 삭제 / 읽기는 누구나) ─────────────────
+#  TREE(문장 · 부모 · 잠금 · 좌표)는 건드리지 않는다. 사진 파일은 <DB 폴더>/sentence-photos/<해시>.<ext>, 메타데이터는 sentence_photos 테이블.
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+MAX_CAPTION_LEN = 500
+PHOTO_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+PHOTO_NAME_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|webp)$")
+
+
+def photos_dir_of(db_path):
+    return os.path.join(os.path.dirname(os.path.abspath(db_path)), "sentence-photos")
+
+
+def sniff_photo_type(data):
+    """파일 내용(magic bytes)으로 형식을 판정한다 (client 가 보낸 mime 은 믿지 않는다). → mime | None"""
+    if data[:8] == PNG_SIGNATURE:
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def get_photos(db_path):
+    """→ { node_id: { url, caption, updatedAt } } (사진이나 설명이 있는 문장만; 사진 없이 설명만 있으면 url 은 None)"""
+    conn = db_connect(db_path)
+    try:
+        return {r[0]: {"url": ("/api/sentence-photos/files/" + r[1]) if r[1] else None, "caption": r[2], "updatedAt": r[3]}
+                for r in conn.execute("SELECT node_id, filename, caption, updated_at FROM sentence_photos")}
+    finally:
+        conn.close()
+
+
+def put_photo(db_path, node_id, caption=None, image=None):
+    """node_id 한 개의 사진 / 설명만 바꾼다. caption=None 이면 설명 유지, image=(bytes, ext) 이면 사진 교체(이전 파일 삭제), 둘 다 None 이면 변화 없음. → 새 레코드"""
+    updated_at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
+    pdir = photos_dir_of(db_path)
+    new_name = None
+    if image is not None:
+        data, ext = image
+        os.makedirs(pdir, exist_ok=True)
+        new_name = hashlib.sha256(data).hexdigest()[:32] + "." + ext
+        fp = os.path.join(pdir, new_name)
+        if not os.path.exists(fp):
+            tmp = fp + ".tmp"
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.replace(tmp, fp)
+    conn = db_connect(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT filename, caption FROM sentence_photos WHERE node_id = ?", (node_id,)).fetchone()
+        old_name, old_caption = (row[0], row[1]) if row else (None, "")
+        name = new_name or old_name
+        cap = old_caption if caption is None else caption
+        conn.execute("INSERT INTO sentence_photos (node_id, filename, caption, updated_at) VALUES (?, ?, ?, ?) "
+                     "ON CONFLICT(node_id) DO UPDATE SET filename = excluded.filename, caption = excluded.caption, updated_at = excluded.updated_at",
+                     (node_id, name, cap, updated_at))
+        conn.execute("COMMIT")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+    if new_name and old_name and old_name != new_name:
+        _remove_photo_file_if_unused(db_path, old_name)
+    return {"url": ("/api/sentence-photos/files/" + name) if name else None, "caption": cap, "updatedAt": updated_at}
+
+
+def delete_photo(db_path, node_id):
+    """사진과 설명을 모두 지운다. → 지울 것이 있었으면 True"""
+    conn = db_connect(db_path)
+    try:
+        row = conn.execute("SELECT filename FROM sentence_photos WHERE node_id = ?", (node_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM sentence_photos WHERE node_id = ?", (node_id,))
+    finally:
+        conn.close()
+    if row[0]:
+        _remove_photo_file_if_unused(db_path, row[0])
+    return True
+
+
+def _remove_photo_file_if_unused(db_path, filename):
+    conn = db_connect(db_path)
+    try:
+        if conn.execute("SELECT 1 FROM sentence_photos WHERE filename = ? LIMIT 1", (filename,)).fetchone():
+            return      # 같은 파일(같은 내용)을 다른 문장이 쓰고 있다
+    finally:
+        conn.close()
+    try:
+        os.remove(os.path.join(photos_dir_of(db_path), filename))
+    except OSError:
+        pass
+
+
+def photo_target_ok(db_path, node_id):
+    """사진은 삭제되지 않은 '문장'(SEED 제외)에만 붙는다."""
+    st = get_tree_state(db_path)
+    for n in ((st.get("tree") or {}).get("nodes") or []):
+        if isinstance(n, dict) and n.get("id") == node_id:
+            return bool(n.get("parentId")) and not n.get("deleted")
+    return False
+
+
 def get_tree_state(db_path):
     """→ { version, updatedAt, tree } (없으면 version 0 / tree None)"""
     conn = db_connect(db_path)
@@ -183,7 +302,6 @@ def put_tree_state(db_path, base_version, tree, validator=None):
     validator(oldTreeOrNone, newTree) → 거절 사유(str) | None.  version 이 맞은 뒤 같은 transaction 안에서 실행되므로 검증한 상태 = 덮어쓰는 상태다 (stale 이면 검증 전에 409).
     → ("ok", newVersion, updatedAt) | ("conflict", currentVersion, None) | ("forbidden", reason, None)"""
     now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
-    data = json.dumps(tree, ensure_ascii=False)
     conn = db_connect(db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -194,10 +312,11 @@ def put_tree_state(db_path, base_version, tree, validator=None):
                 conn.execute("ROLLBACK")
                 return "conflict", current, None
             if validator:
-                reason = validator(json.loads(row[1]) if row else None, tree)
+                reason = validator(json.loads(row[1]) if row else None, tree)   # validator 는 tree 의 서버 관리 필드(authorType)를 채울 수 있다 → 직렬화는 그 뒤에
                 if reason:
                     conn.execute("ROLLBACK")
                     return "forbidden", reason, None
+            data = json.dumps(tree, ensure_ascii=False)
             if row:
                 conn.execute("UPDATE tree_state SET version = ?, updated_at = ?, data = ? WHERE id = 1", (current + 1, now, data))
             else:
@@ -270,27 +389,22 @@ def _is_num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and v not in (float("inf"), float("-inf"))
 
 
-NODE_DOMAIN_FIELDS = ("id", "parentId", "text", "name", "seq", "deleted")     # 의미 데이터: participant 는 기존 node 의 이 값을 바꿀 수 없다
+NODE_DOMAIN_FIELDS = ("id", "parentId", "text", "name", "seq", "deleted", "locked")     # 의미 데이터: participant 는 기존 node 의 이 값을 바꿀 수 없다 (locked / deleted 는 bool 로 비교: 없으면 False)
 NODE_LAYOUT_FIELDS = ("dx", "level")                                          # layout 데이터: solver / reflow 때문에 기존 node 도 바뀔 수 있다 (유한한 숫자만)
-NODE_KNOWN_FIELDS = NODE_DOMAIN_FIELDS + NODE_LAYOUT_FIELDS
-
-
-INTRO_PREFIX = "intro-"    # SEED 의 첫 문장 node id 규칙 (src/seeds.js introId)
-
-
-def _is_intro(n, roots):
-    """SEED 첫 문장 node: id 가 intro- 로 시작하는 root 의 child. (participant 가 새 문장으로 쓸 수 없다)"""
-    return isinstance(n.get("id"), str) and n["id"].startswith(INTRO_PREFIX) and n.get("parentId") in roots
+SERVER_FIELDS = ("authorType",)                                               # 서버가 정하는 필드: client 가 보낸 값은 믿지 않고 stamp_authors 가 덮어쓴다
+NODE_KNOWN_FIELDS = NODE_DOMAIN_FIELDS + NODE_LAYOUT_FIELDS + SERVER_FIELDS
+BOOL_FIELDS = ("deleted", "locked")
+AUTHOR_TYPES = ("admin", "participant")
 
 
 def validate_new_sentence_content(old, new):
-    """participant 이외(admin token / 인증 꺼짐) 의 PUT 용. 메인 화면에서 쓰는 새 문장 = 참여자 입력이므로, 이 PUT 이 새로 만든 문장(= 기존 TREE 에 없던 non-root / non-intro node)의 text / name 만 표현 필터를 본다.
+    """participant 이외(admin token / 인증 꺼짐) 의 PUT 용. 메인 화면에서 쓰는 새 문장 = 참여자 입력이므로, 이 PUT 이 새로 만든 문장(= 기존 TREE 에 없던 non-root node)의 text / name 만 표현 필터를 본다.
     기존 문장의 수정 / 삭제 (admin.html 관리 기능) 는 새 node 가 없으므로 대상이 아니다 → 권한(role)이 아니라 '요청 종류(새 문장 생성 vs 관리 편집)' 기준. → 거절 사유(str) | None"""
     if not (isinstance(new, dict) and isinstance(new.get("nodes"), list) and isinstance(new.get("roots"), list)):
         return None
     old_ids = {n.get("id") for n in (old or {}).get("nodes", []) if isinstance(n, dict)}
     for n in new["nodes"]:
-        if not isinstance(n, dict) or n.get("id") in old_ids or n.get("parentId") is None or _is_intro(n, new["roots"]) or bool(n.get("deleted")):
+        if not isinstance(n, dict) or n.get("id") in old_ids or n.get("parentId") is None or bool(n.get("deleted")):
             continue
         text, name = n.get("text"), n.get("name")
         if (isinstance(text, str) and not check_content(text)["ok"]) or (isinstance(name, str) and not check_content(name)["ok"]):
@@ -300,24 +414,25 @@ def validate_new_sentence_content(old, new):
 
 def validate_participant_change(old, new):
     """participant 가 PUT 한 TREE 가 '새 child 문장 1개 추가' 인지 검증한다. → 거절 사유(str) | None (허용)
-    허용: 기존 node 전부 유지 (domain 필드 동일), layout(dx / level)만 변경 가능, 새 node 정확히 1개 (기존 살아 있는 node 또는 SEED 의 child).
-    old 가 None (서버가 아직 비어 있음) 이면 SEED(root)들 + 새 문장 1개로 시작하는 경우만."""
+    허용: 기존 node 전부 유지 (domain 필드 — locked 포함 — 동일), layout(dx / level)만 변경 가능, 새 node 정확히 1개 (기존 살아 있는 문장의 child, 잠긴 문장도 가능).
+    SEED(root)에 직접 다는 첫 문장은 관리자만 쓴다. TREE 가 아직 없으면(서버가 비어 있음) 참여자는 만들 수 없다 (SEED 초기화는 관리자 / scripts/init-roots-db.js)."""
     nodes, roots = new.get("nodes"), new.get("roots")
     if not (isinstance(nodes, list) and isinstance(roots, list)) or not all(isinstance(n, dict) and isinstance(n.get("id"), str) for n in nodes):
         return "malformed tree"
+    if old is None:
+        return "tree is not initialized"
     ids = [n["id"] for n in nodes]
     if len(set(ids)) != len(ids):
         return "duplicate node id"
     top_keys = {k: v for k, v in new.items() if k not in ("nodes", "roots", "nextId", "nextSeq")}
-    old_nodes = {n["id"]: n for n in old["nodes"]} if old else {}
-    if old:
-        if old.get("roots") != roots:
-            return "roots changed"
-        if {k: v for k, v in old.items() if k not in ("nodes", "roots", "nextId", "nextSeq")} != top_keys:
-            return "tree metadata changed"
-        for k in ("nextId", "nextSeq"):
-            if k in old and not (_is_int(new.get(k)) and new[k] >= old[k]):
-                return "%s must not decrease" % k
+    old_nodes = {n["id"]: n for n in old["nodes"]}
+    if old.get("roots") != roots:
+        return "roots changed"
+    if {k: v for k, v in old.items() if k not in ("nodes", "roots", "nextId", "nextSeq")} != top_keys:
+        return "tree metadata changed"
+    for k in ("nextId", "nextSeq"):
+        if k in old and not (_is_int(new.get(k)) and new[k] >= old[k]):
+            return "%s must not decrease" % k
     for n in nodes:
         for k in NODE_LAYOUT_FIELDS:
             if k in n and not _is_num(n[k]):
@@ -332,35 +447,28 @@ def validate_participant_change(old, new):
             continue
         for k in NODE_DOMAIN_FIELDS:
             a, b = o.get(k), n.get(k)
-            if k == "deleted":
+            if k in BOOL_FIELDS:
                 a, b = bool(a), bool(b)
             if a != b:
                 return "existing node %s changed" % k
         extra = {k for k in set(o) | set(n) if k not in NODE_KNOWN_FIELDS}
         if any(o.get(k) != n.get(k) for k in extra):
             return "existing node has changed fields"
-    if old is None:
-        seeds = [n for n in added if n.get("parentId") is None]
-        if sorted(n["id"] for n in seeds) != sorted(roots):
-            return "initial tree must consist of its roots plus one sentence"
-        intros = [n for n in added if _is_intro(n, roots)]
-        if any(bool(i.get("deleted")) or not isinstance(i.get("text", ""), str) or len(i.get("text", "")) > MAX_SENTENCE_LEN for i in intros):
-            return "invalid intro sentence"
-        added = [n for n in added if n.get("parentId") is not None and not _is_intro(n, roots)]   # 초기 TREE = root + 각 SEED 의 첫 문장(intro) + 새 문장 1개
     if len(added) != 1:
         return "exactly one new sentence is allowed (got %d)" % len(added)
     n = added[0]
     if set(n) - set(NODE_KNOWN_FIELDS):
         return "new node has unexpected fields"
-    if n.get("parentId") is None or n["parentId"] not in ({i for i in ids} if old is None else old_nodes):
+    if n.get("parentId") is None or n["parentId"] not in old_nodes:
         return "new sentence must be a child of an existing node"
-    parent = old_nodes.get(n["parentId"]) if old else next((x for x in nodes if x["id"] == n["parentId"]), None)
-    if old and bool(parent.get("deleted")):
+    if n["parentId"] in roots:
+        return "first sentence of a SEED is admin only"
+    if bool(old_nodes[n["parentId"]].get("deleted")):
         return "parent is deleted"
-    if old is None and parent.get("parentId") is not None and not _is_intro(parent, roots):
-        return "initial sentence must be a child of a root or an intro sentence"
     if bool(n.get("deleted")):
         return "new sentence must not be deleted"
+    if bool(n.get("locked")):
+        return "new sentence must not be locked"
     if not (isinstance(n.get("text"), str) and n["text"].strip()) or len(n["text"]) > MAX_SENTENCE_LEN:
         return "invalid sentence text"
     if len(n["text"]) > MAX_PARTICIPANT_SENTENCE_LEN:
@@ -369,10 +477,137 @@ def validate_participant_change(old, new):
         return "invalid name"
     if not check_content(n["text"])["ok"] or not check_content(n.get("name") or "")["ok"]:   # 길이 / 형식 검증 뒤: 표현 필터 (participant 만 — admin 은 이 함수를 거치지 않는다)
         return REASON_CONTENT_REJECTED
-    if old:
-        if not _is_int(n.get("seq")) or any(_is_int(o.get("seq")) and n["seq"] <= o["seq"] for o in old_nodes.values()):
-            return "new sentence seq must be greater than existing ones"
+    if not _is_int(n.get("seq")) or any(_is_int(o.get("seq")) and n["seq"] <= o["seq"] for o in old_nodes.values()):
+        return "new sentence seq must be greater than existing ones"
     return None
+
+
+# ── 문장 잠금 (삭제 / 초기화 보호) ──────────────────────────────────────────
+# locked 는 내용 / 위치를 고정하지 않는다 (수정 · 하위 문장 추가 · 재배치 · 참여자의 자식 추가는 그대로 가능). 삭제와 '미잠금 문장 초기화' 로부터만 보호한다.
+def check_lock_rules(old, new):
+    """역할과 무관하게 모든 PUT 에 적용되는 삭제 보호 규칙. → 거절 사유(str) | None
+    1) 잠긴 활성 문장은 삭제(soft delete) / 제거할 수 없다 (잠금 해제와 삭제를 같은 요청에서 할 수도 없다 — 기준은 저장돼 있던 상태)
+    2) 새로 삭제 / 제거되는 문장 아래에 활성 문장이 남아 있으면 안 된다 (잠긴 하위 문장의 연쇄 삭제 = 연결 관계 손상)
+    3) SEED(root)는 사라지거나 삭제될 수 없다"""
+    if old is None or not isinstance(new, dict):
+        return None
+    old_nodes = {n["id"]: n for n in old.get("nodes", []) if isinstance(n, dict) and "id" in n}
+    new_nodes = {n["id"]: n for n in new.get("nodes", []) if isinstance(n, dict) and "id" in n}
+    for rid in old.get("roots", []):
+        if rid not in new.get("roots", []) or rid not in new_nodes or bool(new_nodes[rid].get("deleted")):
+            return "SEED must not be removed"
+    gone = set()      # 이번 요청으로 새로 삭제 / 제거된 (이전에는 활성이던) 문장
+    for i, o in old_nodes.items():
+        if bool(o.get("deleted")):
+            continue
+        n = new_nodes.get(i)
+        if n is None or bool(n.get("deleted")):
+            if bool(o.get("locked")):
+                return "locked sentence must not be deleted"
+            gone.add(i)
+    if gone:
+        for i, n in new_nodes.items():
+            if bool(n.get("deleted")) or i in gone:
+                continue
+            p, hops = n.get("parentId"), 0
+            while p is not None and hops <= len(new_nodes):
+                if p in gone:
+                    return "sentence with remaining child sentences must not be deleted"
+                p, hops = (new_nodes.get(p) or {}).get("parentId"), hops + 1
+    return None
+
+
+def stamp_authors(old, new, role):
+    """서버가 작성자 유형을 정한다 (client 값은 무시 → 위조 불가). 기존 node 는 저장돼 있던 값 유지, 새 node(SEED 제외)는 이 요청의 역할: admin token → "admin", 그 외(participant / 인증 꺼짐) → "participant"."""
+    old_nodes = {n["id"]: n for n in (old or {}).get("nodes", []) if isinstance(n, dict) and "id" in n}
+    for n in new.get("nodes", []):
+        if not isinstance(n, dict):
+            continue
+        n.pop("authorType", None)
+        o = old_nodes.get(n.get("id"))
+        if o is not None:
+            if o.get("authorType") in AUTHOR_TYPES:
+                n["authorType"] = o["authorType"]
+        elif n.get("parentId") is not None:
+            n["authorType"] = "admin" if role == "admin" else "participant"
+
+
+def make_put_validator(role):
+    """PUT /api/tree 용 검증기: 역할별 검증 → 잠금 규칙 → 작성자 stamp."""
+    base = validate_participant_change if role == "participant" else validate_new_sentence_content
+
+    def validator(old, new):
+        reason = base(old, new) or check_lock_rules(old, new)
+        if not reason:
+            stamp_authors(old, new, role)
+        return reason
+    return validator
+
+
+# ── 미잠금 문장 초기화 (개발용) ────────────────────────────────────────────
+def plan_reset(tree):
+    """잠기지 않은 활성 문장을 삭제 대상으로 계산한다. 잠긴 문장을 살리는 데 필요한 모든 상위 문장(잠기지 않았더라도)은 보호한다. SEED 는 대상이 아니다.
+    → { targets: [id…], locked: n, protectedParents: n (잠기지 않았지만 잠긴 하위 문장 때문에 보호되는 상위 문장 수), active: n }"""
+    nodes = {n["id"]: n for n in tree.get("nodes", [])}
+    active = [n for n in nodes.values() if n.get("parentId") is not None and not n.get("deleted")]
+    locked = {n["id"] for n in active if n.get("locked")}
+    keep = set(locked)
+    for i in locked:
+        p, hops = nodes[i].get("parentId"), 0
+        while p in nodes and nodes[p].get("parentId") is not None and hops <= len(nodes):   # SEED(root)는 어차피 대상이 아니다
+            keep.add(p)
+            p, hops = nodes[p].get("parentId"), hops + 1
+    targets = [n["id"] for n in active if n["id"] not in keep]
+    return {"targets": targets, "locked": len(locked), "protectedParents": len(keep - locked), "active": len(active)}
+
+
+def reset_unlocked_state(db_path, backups_dir, base_version, dry_run=False):
+    """한 트랜잭션(BEGIN IMMEDIATE): version 확인 → 대상 계산 → (dry_run 이면 여기서 끝) → 현재 상태를 pre-reset 파일로 백업 → 대상 soft delete + version+1.
+    실패하면 ROLLBACK 하고 백업 파일도 지운다 (일부만 삭제된 상태가 남지 않는다). 좌표는 건드리지 않는다 (soft delete 정책).
+    → ("conflict", currentVersion, None) | ("empty", version, plan) | ("dry", version, plan) | ("ok", newVersion, {plan, backup, updatedAt}) | ("none", 0, None)"""
+    now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
+    conn = db_connect(db_path)
+    backup_name = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute("SELECT version, updated_at, data FROM tree_state WHERE id = 1").fetchone()
+            if not row:
+                conn.execute("ROLLBACK")
+                return "none", 0, None
+            if row[0] != base_version:
+                conn.execute("ROLLBACK")
+                return "conflict", row[0], None
+            tree = json.loads(row[2])
+            plan = plan_reset(tree)
+            if dry_run or not plan["targets"]:
+                conn.execute("ROLLBACK")
+                return ("dry" if dry_run else "empty"), row[0], plan
+            new_tree = json.loads(row[2])
+            targets = set(plan["targets"])
+            for n in new_tree["nodes"]:
+                if n.get("id") in targets:
+                    n["deleted"] = True
+            reason = check_lock_rules(tree, new_tree)
+            if reason:                                    # 계산이 잘못되어도 잠긴 문장 / 연결 관계는 저장되지 않는다
+                raise ValueError("reset plan violates lock rules: %s" % reason)
+            backup_name = write_backup_file(backups_dir, "pre-reset", build_backup(row[0], row[1], tree))
+            conn.execute("UPDATE tree_state SET version = ?, updated_at = ?, data = ? WHERE id = 1", (row[0] + 1, now, json.dumps(new_tree, ensure_ascii=False)))
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            if backup_name:
+                try:
+                    os.unlink(os.path.join(backups_dir, backup_name))
+                except OSError:
+                    pass
+            raise
+        return "ok", row[0] + 1, {"plan": plan, "backup": backup_name, "updatedAt": now}
+    finally:
+        conn.close()
 
 
 # ── TREE 백업 / 복원 ──────────────────────────────────────────────────────
@@ -575,6 +810,25 @@ def update_record(json_path, fields):
         return False
 
 
+PRINT_SETTING_FILE = ".print-setting.json"   # exports_dir 안의 숨김 파일 (목록에 나오지 않는다). { "enabled": bool }. 없으면 켜짐
+
+
+def read_print_enabled(exports_dir):
+    try:
+        with open(os.path.join(exports_dir, PRINT_SETTING_FILE), encoding="utf-8") as f:
+            return json.load(f).get("enabled") is not False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def write_print_enabled(exports_dir, enabled):
+    os.makedirs(exports_dir, exist_ok=True)
+    path = os.path.join(exports_dir, PRINT_SETTING_FILE)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"enabled": bool(enabled)}, f)
+    os.replace(path + ".tmp", path)
+
+
 PRINT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.(png|json)$")
 
 
@@ -615,8 +869,12 @@ def safe_print_path(exports_dir, name):
     return path
 
 
-def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, allowed_hosts=None, printer=None, print_fn=None, auth=None):
+def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, allowed_hosts=None, printer=None, print_fn=None, auth=None, exhibition=False, print_min_interval=3.0):
     print_fn = print_fn or print_file
+    print_lock = threading.Lock()      # 인쇄는 한 번에 하나만 (동시 요청 / 빠른 연타로 인한 중복 인쇄 방지)
+    last_print = {"at": 0.0}
+    save_lock = threading.Lock()       # 같은 runId 의 중복 요청이 기록을 두 번 만들지 않게 (check + save 를 한 번에)
+    seen_runs = {}                     # runId → 처음 응답 (메모리; 재시작하면 비워진다)
     auth = auth or Auth()
     allowed = set(allowed_hosts) if allowed_hosts is not None else set(LOCAL_HOSTS)
     class Handler(SimpleHTTPRequestHandler):
@@ -638,7 +896,8 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
         def send_head(self):
             """정적 파일 (GET / HEAD 공통): 데이터 폴더는 정적으로 내보내지 않는다."""
             rel = os.path.relpath(self.translate_path(self.path), ROOT)
-            if rel.split(os.sep)[0] in BLOCKED_STATIC:
+            parts = rel.split(os.sep)
+            if parts[0] in BLOCKED_STATIC or any(x.startswith(".") and x not in (".", "..") for x in parts):   # 숨김 파일(.roots.env = 관리자 token 등)은 LAN 에서도 절대 내보내지 않는다
                 self.send_error(HTTPStatus.NOT_FOUND, "File not found")
                 return None
             return super().send_head()
@@ -679,11 +938,31 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                 if auth.enabled and self.headers.get("Authorization") and role is None:
                     return self._unauthorized()
                 return self._json(HTTPStatus.OK, {"ok": True, "role": role or "viewer", "authRequired": auth.enabled})
+            if path == "/api/print-setting":      # 읽기 전용: 프린터 출력 켜짐 / 꺼짐 (누구나 읽기, 변경은 PUT + admin)
+                return self._json(HTTPStatus.OK, {"ok": True, "enabled": read_print_enabled(exports_dir)})
             if path == "/api/seed-descriptions":      # 읽기는 누구나 (viewer / participant / admin 모두 같은 설명)
                 try:
                     return self._json(HTTPStatus.OK, {"ok": True, "descriptions": get_descriptions(db_path)})
                 except sqlite3.Error as e:
                     return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
+            if path == "/api/sentence-photos":      # 읽기는 누구나 (token 없는 관람객 화면 포함)
+                try:
+                    return self._json(HTTPStatus.OK, {"ok": True, "photos": get_photos(db_path)})
+                except sqlite3.Error as e:
+                    return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
+            if path.startswith("/api/sentence-photos/files/"):
+                name = unquote(path[len("/api/sentence-photos/files/"):])
+                fp = os.path.join(photos_dir_of(db_path), name)
+                if not PHOTO_NAME_RE.match(name) or not os.path.isfile(fp):     # 파일명 화이트리스트 (경로 이탈 불가)
+                    return self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
+                with open(fp, "rb") as f:
+                    body = f.read()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", sniff_photo_type(body) or "application/octet-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if path == "/api/tree":
                 try:
                     st = get_tree_state(db_path)
@@ -750,8 +1029,73 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                 return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
             return self._json(HTTPStatus.OK, {"ok": True, "seedId": seed_id, "updatedAt": updated_at})
 
+        def _put_photo(self, node_id):
+            """PUT /api/sentence-photos/<nodeId> { caption?, imageBase64?, mime? } — admin 만. 사진 등록 · 교체 · 설명 수정."""
+            if not self._host_ok():
+                return
+            if self._authorize(("admin",)) is None:
+                return
+            payload = self._read_json_body()
+            if payload is None:
+                return
+            if not isinstance(payload, dict):
+                return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "bad request"})
+            caption, b64 = payload.get("caption"), payload.get("imageBase64")
+            if caption is not None and (not isinstance(caption, str) or len(caption) > MAX_CAPTION_LEN):
+                return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "caption must be a string of at most %d characters" % MAX_CAPTION_LEN})
+            image = None
+            if b64 is not None:
+                try:
+                    data = base64.b64decode(b64, validate=True) if isinstance(b64, str) else b""
+                except ValueError:
+                    data = b""
+                mime = sniff_photo_type(data)
+                if not data or len(data) > MAX_PHOTO_BYTES or mime is None:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "image must be PNG / JPEG / WebP of at most %d MB" % (MAX_PHOTO_BYTES // (1024 * 1024))})
+                image = (data, PHOTO_TYPES[mime])
+            if caption is None and image is None:
+                return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "nothing to save"})
+            try:
+                if not photo_target_ok(db_path, node_id):
+                    return self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "sentence not found"})
+                rec = put_photo(db_path, node_id, caption, image)
+            except (sqlite3.Error, ValueError, OSError) as e:
+                return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "save error: %s" % e})
+            return self._json(HTTPStatus.OK, dict(rec, ok=True, nodeId=node_id))
+
+        def do_DELETE(self):
+            route = self.path.split("?")[0]
+            if not route.startswith("/api/sentence-photos/"):
+                return self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
+            if not self._host_ok():
+                return
+            if self._authorize(("admin",)) is None:
+                return
+            node_id = unquote(route[len("/api/sentence-photos/"):])
+            try:
+                existed = delete_photo(db_path, node_id)
+            except sqlite3.Error as e:
+                return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
+            return self._json(HTTPStatus.OK, {"ok": True, "nodeId": node_id, "removed": existed})
+
         def do_PUT(self):
             route = self.path.split("?")[0]
+            if route.startswith("/api/sentence-photos/"):
+                return self._put_photo(unquote(route[len("/api/sentence-photos/"):]))
+            if route == "/api/print-setting":      # admin 만: { enabled: bool }. 프린터 작동만 켜고 끈다 (기록 저장 / 문장 선택은 그대로)
+                if not self._host_ok() or self._authorize(("admin",)) is None:
+                    return
+                payload = self._read_json_body()
+                if payload is None:
+                    return
+                if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
+                    return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "enabled must be a boolean"})
+                try:
+                    write_print_enabled(exports_dir, payload["enabled"])
+                except OSError as e:
+                    return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "save failed: %s" % e})
+                log("print setting: %s" % ("enabled" if payload["enabled"] else "disabled"))
+                return self._json(HTTPStatus.OK, {"ok": True, "enabled": payload["enabled"]})
             if route.startswith("/api/seed-descriptions/"):
                 return self._put_description(unquote(route[len("/api/seed-descriptions/"):]))
             if route != "/api/tree":
@@ -770,7 +1114,7 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
             if not (isinstance(tree, dict) and isinstance(tree.get("nodes"), list) and isinstance(tree.get("roots"), list)):
                 return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "tree must be a PlantTree JSON object"})
             try:
-                status, version, updated_at = put_tree_state(db_path, base, tree, validate_participant_change if role == "participant" else validate_new_sentence_content)
+                status, version, updated_at = put_tree_state(db_path, base, tree, make_put_validator(role))
             except sqlite3.Error as e:
                 return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
             if status == "conflict":
@@ -788,11 +1132,36 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
 
         def do_POST(self):
             route = self.path.split("?")[0]
-            if route in ("/api/backup", "/api/restore", "/api/save-print"):
+            post_role = None
+            if route in ("/api/backup", "/api/restore", "/api/reset-unlocked"):
                 if not self._host_ok():
                     return
-                if self._authorize(("admin",) if route != "/api/save-print" else ("participant", "admin")) is None:
+                post_role = self._authorize(("admin",))
+                if post_role is None:
                     return
+            if route == "/api/reset-unlocked":      # 개발용 '미잠금 문장 초기화': admin 만. 전시 운영 모드(--exhibition)에서는 꺼져 있다. { baseVersion, dryRun? } → 계산 / 실행은 서버가 한다
+                if exhibition:
+                    return self._json(HTTPStatus.FORBIDDEN, {"ok": False, "reason": "disabled", "error": "reset is disabled in exhibition mode"})
+                payload = self._read_json_body()
+                if payload is None:
+                    return
+                base = payload.get("baseVersion") if isinstance(payload, dict) else None
+                if isinstance(base, bool) or not isinstance(base, int) or base < 0:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "baseVersion must be a non-negative integer"})
+                dry = isinstance(payload, dict) and payload.get("dryRun") is True
+                try:
+                    status, version, info = reset_unlocked_state(db_path, backups_dir, base, dry)
+                except (sqlite3.Error, OSError, ValueError) as e:
+                    log("reset failed (TREE unchanged): %s" % e)
+                    return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "reset failed (TREE unchanged): %s" % e})
+                if status == "conflict":
+                    return self._json(HTTPStatus.CONFLICT, {"ok": False, "reason": "version-conflict", "currentVersion": version})
+                if status == "none":
+                    return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "no tree"})
+                if status in ("dry", "empty"):
+                    return self._json(HTTPStatus.OK, {"ok": True, "dryRun": status == "dry", "version": version, "deleted": 0, "targets": len(info["targets"]), "locked": info["locked"], "protectedParents": info["protectedParents"], "active": info["active"]})
+                log("reset-unlocked: %d sentences soft-deleted (backup %s)" % (len(info["plan"]["targets"]), info["backup"]))
+                return self._json(HTTPStatus.OK, {"ok": True, "dryRun": False, "version": version, "updatedAt": info["updatedAt"], "deleted": len(info["plan"]["targets"]), "locked": info["plan"]["locked"], "protectedParents": info["plan"]["protectedParents"], "backup": info["backup"]})
             if route == "/api/backup":
                 payload = self._read_json_body(optional=True)
                 if payload is False:
@@ -837,13 +1206,39 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                     raise ValueError("not a PNG")
             except (ValueError, KeyError, TypeError, binascii.Error, UnicodeDecodeError) as e:
                 return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "bad request: %s" % e})
-            try:
-                base, png_name, json_name = save_pair(exports_dir, png_bytes, metadata)
-            except OSError as e:
-                return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "save failed: %s" % e})
-            resp = {"ok": True, "base": base, "png": png_name, "json": json_name}
-            if payload.get("print") is True:       # archive 저장이 성공한 뒤에만, 요청이 있을 때만 출력한다
-                resp["print"] = self._print_archive(payload, exports_dir, png_name, json_name)
+            want_print = payload.get("print") is True
+            run_id = metadata.get("runId") if isinstance(metadata.get("runId"), str) and 0 < len(metadata["runId"]) <= 64 else None
+            paused = want_print and not read_print_enabled(exports_dir)    # 출력 꺼짐: 기록은 그대로 저장하고 프린터만 건너뛴다
+            if paused:
+                want_print = False
+            with save_lock:
+                if run_id and run_id in seen_runs:      # 같은 실행의 중복 요청: 새 기록을 만들지 않고 처음 응답을 돌려준다
+                    return self._json(HTTPStatus.OK, dict(seen_runs[run_id], duplicate=True))
+                if want_print:      # 출력 중이거나 방금 출력했으면 거절한다 (아무것도 저장하지 않는다). 클라이언트는 다시 시도할 수 있다
+                    if not print_lock.acquire(False):
+                        return self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "reason": "busy", "error": "another print is in progress"})
+                    if time.monotonic() - last_print["at"] < print_min_interval:
+                        print_lock.release()
+                        return self._json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "reason": "busy", "error": "printed just now"})
+                try:
+                    try:
+                        base, png_name, json_name = save_pair(exports_dir, png_bytes, metadata)
+                    except OSError as e:
+                        return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "save failed: %s" % e})
+                    resp = {"ok": True, "base": base, "png": png_name, "json": json_name}
+                    if paused:
+                        update_record(os.path.join(exports_dir, json_name), {"printStatus": "paused"})
+                        resp["print"] = {"status": "paused"}
+                    elif want_print:       # archive 저장이 성공한 뒤에만, 요청이 있을 때만 출력한다 (token 없는 관람객도 가능 — TREE 는 건드리지 않는다)
+                        resp["print"] = self._print_archive(payload, exports_dir, png_name, json_name)
+                        last_print["at"] = time.monotonic()
+                    if run_id:
+                        seen_runs[run_id] = resp
+                        if len(seen_runs) > 500:
+                            seen_runs.pop(next(iter(seen_runs)))
+                finally:
+                    if want_print:
+                        print_lock.release()
             return self._json(HTTPStatus.OK, resp)
 
         def _print_archive(self, payload, exports_dir, png_name, json_name):
@@ -900,6 +1295,8 @@ def main(argv=None):
     ap.add_argument("--db", default=DEFAULT_DB, help="SQLite 파일 (기본: data/plant-tree.db)")
     ap.add_argument("--backups-dir", default=DEFAULT_BACKUPS, help="TREE 백업 폴더 (기본: backups/tree)")
     ap.add_argument("--exports-dir", default=os.path.join(ROOT, "exports", "prints"))
+    ap.add_argument("--exhibition", action="store_true",
+                    help="전시 운영 모드: 개발용 '미잠금 문장 초기화' API(POST /api/reset-unlocked)를 끈다 (관람객 문장이 실수로 지워지지 않게). 개발 중에는 지정하지 않는다")
     args = ap.parse_args(argv)
     if args.printer is not None and not PRINTER_NAME_RE.match(args.printer):
         ap.error("--printer: invalid printer name %r" % args.printer)
@@ -909,7 +1306,7 @@ def main(argv=None):
         ap.error(str(e))
     db_path = os.path.abspath(args.db)
     init_db(db_path)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(os.path.abspath(args.exports_dir), db_path, os.path.abspath(args.backups_dir), normalize_allowed_hosts(args.allowed_host), args.printer, auth=auth))
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(os.path.abspath(args.exports_dir), db_path, os.path.abspath(args.backups_dir), normalize_allowed_hosts(args.allowed_host), args.printer, auth=auth, exhibition=args.exhibition))
     print("serving %s on http://localhost:%d/  (prints → %s, db → %s, auto-print → %s)" % (ROOT, args.port, os.path.abspath(args.exports_dir), db_path, args.printer or "off"), flush=True)
     if auth.enabled:
         print("auth: ON (tokens configured: %s) — viewer 는 GET 만, 쓰기는 Authorization: Bearer <token> 필요" % ", ".join(auth.configured()), flush=True)

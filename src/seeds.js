@@ -9,8 +9,7 @@
  *                SVG 파일을 바꾸면 그 식물의 모든 씨앗(가로선 아래 + 공중)이 같이 바뀐다 (경로는 이 값 한 곳)
  *  description : 설명. 지금은 placeholder
  * 배열 순서 = 초기 SEED 배치 순서 (왼쪽 → 오른쪽).
- * SEED 는 식물 identity / root anchor 일 뿐이다. 가로선 위 첫 문장은 SEED 의 첫 child 인 일반 sentence node(id = introId(seedId))이고, 원본 text 는 TREE 에만 있다.
- * INITIAL_INTRO_TEXT 는 TREE 를 처음 만들 때 한 번만 쓰는 초기값이다 (화면 / related / print 는 읽지 않는다).
+ * SEED 는 식물 identity / root anchor 일 뿐이다 (문장 없는 크기 0 anchor). 고정된 첫 문장(intro)은 없다 — 관리자가 SEED 에 직접 첫 문장을 여러 개 달 수 있고, 모두 일반 sentence node 다.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -22,7 +21,7 @@
   const SEEDS = [
     {
       id: 'seed-paulownia',
-      name: '갯오동나무 (가칭)',
+      name: '뿌리 내릴 수 없는 땅의 힘',
       image: './assets/plants/paulownia.png', description: PLACEHOLDER_DESCRIPTION,
       photoCaption: '갯오동나무, Myoporum bontioides',
       photoCredit: '©세계유산본부, 2026.',
@@ -30,7 +29,7 @@
     },
     {
       id: 'seed-humulus',
-      name: '환삼덩굴',
+      name: '위와 아래의 경계가 없는 땅',
       image: './assets/plants/humulus.png', description: PLACEHOLDER_DESCRIPTION,
       photoCaption: '환삼덩굴, Humulus japonicus Siebold & Zucc.',
       photoCredit: '© Yoshikazu Takahira, 2007, Wikimedia Commons, CC BY-SA 3.0.',
@@ -38,7 +37,7 @@
     },
     {
       id: 'seed-ragweed',
-      name: '돼지풀',
+      name: '땅의 구멍, 지하의 숨통',
       image: './assets/plants/ragweed.png', description: PLACEHOLDER_DESCRIPTION,
       photoCaption: '돼지풀, Ambrosia artemisiifolia L.',
       photoCredit: '©Robert Flogaus-Faust, 2008, Wikimedia Commons, CC BY 4.0.',
@@ -47,7 +46,7 @@
     // 양미역취 / 털물참새피: 첫 문장은 admin 이 입력한다.
     {
       id: 'seed-solidago',
-      name: '양미역취',
+      name: '바다도 땅도 아닌 장소에서',
       image: './assets/plants/solidago.png', description: PLACEHOLDER_DESCRIPTION,
       photoCaption: '양미역취, Solidago altissima L.',
       photoCredit: '©DouglasGoldman, 2015, Wikimedia Commons, CC BY 4.0.',
@@ -55,25 +54,14 @@
     },
     {
       id: 'seed-paspalum',
-      name: '털물참새피',
+      name: '떠나는 존재-요청하는 존재-살아내는 존재',
       image: './assets/plants/paspalum.png', description: PLACEHOLDER_DESCRIPTION,
       photoCaption: '털물참새피, Paspalum distichum var. indutum Shinners',
       photoCredit: '©국립생물자원관 「한반도의 생물다양성」, species.nibr.go.kr',
       seedSvg: './assets/seeds/paspalum.svg',
     },
   ];
-  // 첫 문장(intro) 초기 text. 미정('')이면 빈 intro node 로 만들어 두고 admin 이 채운다.
-  const INITIAL_INTRO_TEXT = {
-    'seed-paulownia': '2026년 5월, 제주의 해안가에서 낯선 나무가 발견되었다.',
-    'seed-humulus': '사람의 몸을 치유하던 풀이 이제는 자연을 해치는 풀로 불린다.',
-    'seed-ragweed': '가을마다 피어나는 노란꽃에는 여전히 곤충이 찾아온다.',
-    'seed-solidago': '',
-    'seed-paspalum': '',
-  };
-  const INTRO_PREFIX = 'intro-';
-  const introId = (seedId) => INTRO_PREFIX + String(seedId).replace(/^seed-/, '');   // 'seed-ragweed' → 'intro-ragweed'
-  const isIntroId = (id) => typeof id === 'string' && id.startsWith(INTRO_PREFIX);
   const byId = Object.freeze(Object.fromEntries(SEEDS.map((s) => [s.id, Object.freeze(Object.assign({}, s))])));
 
-  return { SEEDS: SEEDS.map((s) => Object.freeze(Object.assign({}, s))), byId, PLACEHOLDER_DESCRIPTION, INITIAL_INTRO_TEXT, introId, isIntroId };
+  return { SEEDS: SEEDS.map((s) => Object.freeze(Object.assign({}, s))), byId, PLACEHOLDER_DESCRIPTION };
 });

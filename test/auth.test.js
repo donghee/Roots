@@ -101,9 +101,10 @@ test('participant: 삭제된 문장 아래에는 추가할 수 없다 (admin 이
   assert.strictEqual((await put(P, 2, bad)).status, 403); assert.strictEqual((await put(P, 2, j)).status, 200);
 }));
 
-test('participant: 서버가 비어 있으면 SEED + 문장 1개로 시작 가능, 문장 없이/여러 개는 403', () => withServer(TOK, async ({ put, get }) => {
-  assert.strictEqual((await put(P, 0, mk(0).toJSON())).status, 403); assert.strictEqual((await put(P, 0, mk(2).toJSON())).status, 403); assert.strictEqual((await get()).version, 0);
-  assert.strictEqual((await put(P, 0, mk(1).toJSON())).status, 200); assert.strictEqual((await get()).version, 1);
+test('participant: 서버가 비어 있으면(TREE 초기화 전) 아무것도 만들 수 없다 — SEED 초기화는 관리자 / SEED 에 직접 다는 첫 문장도 관리자만', () => withServer(TOK, async ({ put, get }) => {
+  for (const n of [0, 1, 2]) assert.strictEqual((await put(P, 0, mk(n).toJSON())).status, 403); assert.strictEqual((await get()).version, 0);
+  assert.strictEqual((await put(A, 0, mk(0).toJSON())).status, 200); assert.strictEqual((await get()).version, 1);   // 관리자가 SEED 만 초기화
+  assert.strictEqual((await put(P, 1, mk(1).toJSON())).status, 403, 'participant 는 SEED 에 직접 첫 문장을 달 수 없다'); assert.strictEqual((await get()).version, 1);
 }));
 
 test('participant: stale version 은 403 이 아니라 기존대로 409 / 다른 역할 endpoint(backup · restore)는 403 / print 는 허용', () => withServer(TOK.concat(['--printer', 'pr1']), async ({ call, put, lp }) => {
@@ -127,7 +128,7 @@ test('admin token: 수정 · 추가 · 삭제 · backup · restore 모두 가능
   assert.strictEqual((await put(A, 1, del)).status, 409); assert.strictEqual((await put(A, 4, { nodes: 1 })).status, 400);
   const b = await call('POST', '/api/backup', { token: A, body: {} }); assert.strictEqual(b.status, 200);
   const rs = await call('POST', '/api/restore', { token: A, body: { backup: b.body.backup } }); assert.strictEqual(rs.status, 200); assert.strictEqual(rs.body.version, 5);
-  assert.strictEqual((await call('POST', '/api/save-print', { token: A, body: { png: PNG, metadata: {}, print: true } })).status, 200); assert.ok(lp());
+  assert.strictEqual((await call('POST', '/api/save-print', { token: A, body: { png: PNG, metadata: {}, print: true } })).status, 200); assert.ok(!lp());   // 관리자 token 의 print 요청은 서버에서 차단 (archive 만 저장)
   assert.strictEqual((await call('GET', '/api/role', { token: A })).body.role, 'admin'); assert.strictEqual((await call('GET', '/api/role', { token: P })).body.role, 'participant');
 }));
 

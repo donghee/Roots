@@ -15,7 +15,7 @@
 <div id="admin-app" hidden></div>
 
 <template id="admin-template">
-<header><h1>관리자 <small>(읽기 위주 · 1차)</small></h1><a href="./">참여자 화면 →</a></header>
+<header><h1>관리자</h1><a href="./">관람객 화면 →</a></header>
 
 <p id="auth-status" class="empty"></p>
 
@@ -29,12 +29,16 @@
     <input id="b-file" type="file" accept="application/json,.json" hidden>
   </div>
   <p id="b-msg" class="empty" hidden></p>
-</section>
-
-<section id="intros" aria-label="첫 문장">
-  <h2>SEED 첫 문장</h2>
-  <p class="meta">가로선 위 첫 문장입니다. 일반 문장과 같은 node 이며, 여기서 수정하면 화면 / related / 출력에 같은 text 가 쓰입니다. 삭제는 할 수 없습니다.</p>
-  <ul id="i-list"></ul>
+  <h3 class="sub">문장 재배치</h3>
+  <p class="meta">문장 내용 · 잠금 · 사진은 그대로 두고, 각 뿌리 안에서 문장이 달리는 가지 구성을 섞어 새 형태를 만듭니다. [섞어 보기]로 미리 본 뒤 마음에 들면 [적용]을 누르세요. 적용 직전 현재 상태는 자동 백업됩니다. 같은 시드 번호는 같은 모양입니다.</p>
+  <div class="controls">
+    <label>시드 <input id="rl-seed" type="number" min="1" max="999999" step="1" style="width:90px"></label>
+    <label>뿌리 길이 제한(px) <input id="rl-limit" type="number" min="200" max="5000" step="50" value="600" style="width:80px"></label>
+    <button type="button" id="rl-shuffle">섞어 보기</button>
+    <button type="button" id="rl-apply" disabled>이 배치로 적용</button>
+  </div>
+  <p id="rl-msg" class="empty" hidden></p>
+  <canvas id="rl-canvas" width="900" height="420" hidden style="width:100%;max-width:900px;border:1px solid #000;background:#fff"></canvas>
 </section>
 
 <section id="descs" aria-label="식물 설명 관리">
@@ -48,14 +52,23 @@
 <section id="sentences" aria-label="문장 관리">
 <details class="fold" id="d-sentences">
   <summary><h2>문장 관리 <span id="s-total" class="fold-count"></span></h2></summary>
+  <p class="meta">문장마다 사진 1장과 사진 설명을 [사진] 버튼으로 등록 · 수정 · 교체 · 삭제할 수 있습니다 (JPEG / PNG / WebP, 5MB 이하). 잠금은 내용 / 위치를 고정하지 않고, 삭제와 '미잠금 문장 초기화'로부터만 보호합니다.</p>
+  <div class="controls"><button type="button" id="s-new">새 문장 작성</button></div>
+  <div class="controls">
+    <button type="button" id="s-lock-all">전체 잠금</button>
+    <button type="button" id="s-unlock-all">전체 잠금 해제</button>
+    <span id="s-lock-msg" class="meta"></span>
+  </div>
   <div class="controls">
     <input id="s-query" type="search" placeholder="문장 / 이름 검색">
     <select id="s-tree" aria-label="TREE 필터"></select>
+    <select id="s-lock" aria-label="잠금 필터"><option value="all">잠금: 전체</option><option value="locked">잠김</option><option value="unlocked">미잠금</option></select>
+    <select id="s-author" aria-label="작성자 필터"><option value="all">작성자: 전체</option><option value="admin">관리자</option><option value="participant">참여자</option></select>
     <label><input id="s-deleted" type="checkbox"> 삭제된 문장 포함</label>
     <span id="s-count"></span>
   </div>
   <table>
-    <thead><tr><th>#</th><th>id</th><th>TREE</th><th>문장</th><th>이름</th><th>상태</th><th></th></tr></thead>
+    <thead><tr><th>#</th><th>id</th><th>TREE</th><th>문장</th><th>이름</th><th>작성자</th><th>사진</th><th>상태</th><th></th></tr></thead>
     <tbody id="s-body"></tbody>
   </table>
   <p id="s-empty" class="empty" hidden>표시할 문장이 없습니다.</p>
@@ -68,6 +81,7 @@
     <div id="a-ctx" class="meta"></div>
     <label for="a-text">문장</label>
     <textarea id="a-text" rows="4"></textarea>
+    <p class="meta">줄바꿈하려면 | 기호를 입력하세요. (글자 '|' 는 \| 로 입력)</p>
     <label for="a-name">이름 (선택)</label>
     <input id="a-name" type="text">
     <p id="a-error" class="empty" hidden></p>
@@ -75,9 +89,38 @@
   </form>
 </dialog>
 
+<dialog id="n-dialog">
+  <form method="dialog" id="n-form">
+    <h3>새 문장 작성</h3>
+    <label for="n-seed">카테고리</label>
+    <select id="n-seed"></select>
+    <label for="n-text">문장</label>
+    <textarea id="n-text" rows="4"></textarea>
+    <p class="meta">줄바꿈하려면 | 기호를 입력하세요. (글자 '|' 는 \| 로 입력)</p>
+    <div id="n-preview" class="preview" aria-label="미리보기"></div>
+    <p id="n-error" class="empty" hidden></p>
+    <div class="actions"><button type="button" id="n-cancel">취소</button><button type="button" id="n-save">등록</button></div>
+  </form>
+</dialog>
+
+<dialog id="ph-dialog">
+  <form method="dialog" id="ph-form">
+    <h3>문장 사진</h3>
+    <div id="ph-ctx" class="meta"></div>
+    <img id="ph-img" alt="" hidden>
+    <label for="ph-file">사진 (선택하면 교체됩니다)</label>
+    <input id="ph-file" type="file" accept="image/png,image/jpeg,image/webp">
+    <label for="ph-caption">사진 설명</label>
+    <textarea id="ph-caption" rows="3" maxlength="500"></textarea>
+    <p id="ph-error" class="empty" hidden></p>
+    <div class="actions"><button type="button" id="ph-remove">사진·설명 삭제</button><span class="spacer"></span><button type="button" id="ph-cancel">닫기</button><button type="button" id="ph-save">저장</button></div>
+  </form>
+</dialog>
+
 <section id="prints" aria-label="출력 기록">
 <details class="fold" id="d-prints">
   <summary><h2>출력 기록 <span id="p-total" class="fold-count"></span></h2></summary>
+  <div class="controls"><label><input type="checkbox" id="p-enabled"> 프린터 출력 켜기</label> <span id="p-enabled-note" class="meta"></span></div>
   <div class="controls"><select id="p-tree" aria-label="SEED 필터"></select><span id="p-count"></span></div>
   <p id="p-error" class="empty" hidden></p>
   <p id="p-empty" class="empty" hidden>출력 기록이 없습니다.</p>
@@ -88,6 +131,11 @@
 <section id="dev-tools-section" aria-label="개발 도구">
   <details id="dev-tools">
     <summary>개발 도구 — Plant Tree · Layout Lab</summary>
+    <div id="reset-box">
+      <h3>미잠금 문장 초기화</h3>
+      <p class="meta">개발 중 입력한 테스트 문장을 정리합니다. 잠기지 않은 문장만 삭제(soft delete)하고, 잠긴 문장과 그 상위 문장(연결 유지용)은 남깁니다. SEED 는 항상 유지합니다. 실행 전에 서버가 현재 상태를 backups 폴더에 백업합니다. 전시 운영 모드(server.py --exhibition)에서는 꺼져 있습니다.</p>
+      <button type="button" id="r-reset">미잠금 문장 초기화…</button> <span id="r-msg" class="meta"></span>
+    </div>
     <p class="meta">layout / solver 진단용 도구입니다. 여기서 TREE 를 바꾸면(자식 추가 · 랜덤 · 초기화 · JSON 불러오기 · 테스트 문장) 실제 서버 TREE 에 저장됩니다 (version / 409 규칙 적용). 전시 중에는 사용하지 마세요.</p>
     <iframe id="lab-frame" title="Plant Tree — Layout Lab"></iframe>
   </details>

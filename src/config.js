@@ -32,7 +32,7 @@
     LEVEL_STEP: 40,            // 부모 top ~ 자식 bottom 세로 간격의 단위
     LEVEL_CANDIDATES: [40, 80, 120], // 형제 배치에 쓰는 기본 세로 간격 후보
     SEED_SPACING: 160,         // (구) addSeed 에서 dx 를 주지 않았을 때 bounds 오른쪽 간격
-    INITIAL_SEED_GAP: 360,     // 초기 SEED 들 사이 중심 간 거리(px). 초기 위치일 뿐 — 고정 column/lane 이 아니다         // SEED 여러 개일 때 트리 사이 간격
+    INITIAL_SEED_GAP: 500,     // 초기 SEED 들 사이 중심 간 거리(px). 초기 위치일 뿐 — 고정 column/lane 이 아니다         // SEED 여러 개일 때 트리 사이 간격
     MIN_RISE_RATIO: 0.25,      // 가지 기울기 하한: 세로 상승 >= 가로 이동 × 이 값 (멀수록 더 높이 올라가 가지가 한 줄로 겹치지 않음)
     MAX_LEVEL: 8,              // LEVEL_CANDIDATES 로 안 될 때 확장해서 쓸 수 있는 최대 레벨(×LEVEL_STEP)
 
@@ -92,9 +92,6 @@
     SEED_ICON_GAP: 36,          // 가로 기준선과 아이콘 꼭대기 사이 간격(px)
     TRUNK_ABOVE_GROUND: 16,     // 가로선과 그 위 SEED 문장 box 바닥(y=0) 사이 간격(px). 아이콘은 가로선 아래, 문장은 가로선 위. 이전 24
 
-    SUN_SVG: './assets/icons/sun.svg',
-    SUN_CORE_SVG: './assets/icons/sun-core.svg',   // 태양 중앙 원 모양 (CSS mask 로만 쓴다 — 그 안을 테마 배경색으로 채워 TREE 를 가림, 메인 화면만)
-    SUN_SIZE: 90,               // sun 가로 폭(px). 높이는 SVG 비율대로 (위치는 index.html #solar-status 의 top / right)
     SEED_DRAWER_WIDTH: 380,     // 오른쪽 SEED 정보 drawer 폭(px). overlay 이므로 TREE canvas/scroll 에 영향 없음
     DRAG_PAN_THRESHOLD: 4,      // 이 거리(px) 이상 움직이면 클릭이 아니라 드래그 이동으로 본다
     ANIMATION_DURATION: 1500,   // addChild 성장 애니메이션(ms). 0 이면 즉시 반영. 렌더링 전용 (S0→S1 보간만 하고 solver/좌표는 건드리지 않음)
@@ -114,8 +111,7 @@
     INSERTION_TIME_BUDGET_MS: 2500,
 
     // ── 사이트 이름: 브라우저 상단 로고와 출력물이 같은 값을 쓴다 ──
-    SITE_TITLE: '침입의 글쓰기',                                   // 출력물(print / archive) 제목 — 화면 상단 타이틀과 별개
-    HEADER_TITLE: '불온식물을 탐구하며, 함께 쓰는 글',                   // participant 화면 상단 타이틀 (#logo)
+    SITE_TITLE: '침입의 글쓰기',                                   // 출력물(print / archive) 제목 (기록용)
 
     // ── 출력물 (모든 값은 임시: 실제 프린터 연결 뒤 출력물을 보며 조정한다) ──
     // 개념상 세 가지 폭을 분리한다:  preview 폭(PRINT.PAPER_WIDTH_MM, 화면 시뮬레이션용 논리 폭)
@@ -125,7 +121,7 @@
     PRINT: {
       PAPER_WIDTH_MM: 80,
       PADDING_X_MM: 7,
-      PADDING_Y_MM: 8,              // 위(사진 위) 여백. 상단 제목은 없다 (printData.title 은 archive 기록용으로만 남는다)
+      PADDING_Y_MM: 3,              // 위(사진 위) 여백. 상단 제목은 없다 (printData.title 은 archive 기록용으로만 남는다)
       PADDING_BOTTOM_MM: 6 * 25.4 / 96,   // 맨 아래 문구 줄 아래 ~ 종이 끝 = 6px (CSS px, 96dpi: 1px = 25.4/96 mm). 다른 여백은 더하지 않는다
       IMAGE_WIDTH_MM: 50,           // 식물 사진 실제 인쇄 폭 (= 용지 폭의 50/80). 종횡비 유지, 가운데 정렬 → 좌우 여백 각 15mm
       BODY_SIZE_MM: 12 * 25.4 / 72,        // 본문 12pt (1pt = 25.4/72 mm)
@@ -134,7 +130,7 @@
       CAPTION_WEIGHT: 400,                // 사진 위 "식물 이름, 학명" (고딕 FONT_FAMILY, 출처와 같은 9pt, 사진 폭 안에서 가운데 정렬 / 줄바꿈)
       CAPTION_SIZE_MM: 9 * 25.4 / 72,
       CAPTION_LINE_HEIGHT: 1.5,
-      CREDIT_SIZE_MM: 7 * 25.4 / 72,      // 사진 아래 출처 (고딕, 사진 폭 안에서 가운데 정렬 / 줄바꿈)
+      CREDIT_SIZE_MM: 9 * 25.4 / 72,      // 사진 아래 출처 (고딕, 사진 폭 안에서 가운데 정렬 / 줄바꿈)
       GAP_IMAGE_CREDIT_MM: 2,             // 사진 ↔ 출처
       GAP_CAPTION_IMAGE_MM: 2.5,          // 캡션 ↔ 사진
       GAP_IMAGE_BODY_MM: 7 + 6 * 25.4 / 96 + 20 * 80 / 945,   // 사진 ↔ 첫 문장: 7mm + 6px(CSS) + 20px(PNG 945px 폭 기준) ≈ 10.3mm
@@ -145,15 +141,30 @@
       ATTRIBUTION_LINE_HEIGHT: 1.6,
       ATTRIBUTION_COLOR: '#000000',        // 흐리지 않게 검정 (opacity 없음)
       GAP_FOOTER_MM: 270 * 80 / 945,                 // 출처 ↔ 맨 아래 문구: 270px (archive PNG 945px 폭 기준 = 약 22.9mm)
-      FOOTER_TEXT: '〈불온식물〉, 어라우드랩',   // 맨 아래 문구: 순바탕(NODE_FONT_STACKS.myungjo), 왼쪽 정렬 (본문 / 출처와 같은 x)
-      FOOTER_SIZE_MM: 9 * 25.4 / 72,       // 9pt (본문 12pt 보다 작게)
-      FOOTER_WEIGHT: 500,
-      FOOTER_LINE_HEIGHT: 1.2,             // 한 줄이라 줄 높이의 남는 여백이 bottom gap 에 섞이지 않게 작게
+      FOOTER_TEXT: '〈경계를 지우며 그리는 ‘틈’ 너머의 세계〉\n김화용X어라우드랩',   // 맨 아래 문구: 사진 설명과 같은 고딕(FONT_FAMILY), 위치 찾기 출력에서는 가운데 정렬
+      FOOTER_SIZE_MM: 9 * 25.4 / 72,       // 9pt (사진 설명 CREDIT_SIZE_MM 과 동일)
+      FOOTER_WEIGHT: 400,                  // 사진 설명(CAPTION_WEIGHT)과 동일
+      FOOTER_LINE_HEIGHT: 1.5,             // 사진 설명(CAPTION_LINE_HEIGHT)과 동일
+    },
+    // ── '위치 찾기' (문장 선택 팝업): 선택 문장 + 알고리즘이 고른 연관 문장 → 문장 / 사진 / 사진 설명 묶음을 한 장에 출력 ──
+    PLACE: {
+      RELATED_COUNT: 4,             // 연관 문장 최대 수 (선택 문장 포함 최대 5). 선택 알고리즘(findDiverseRelated)의 기준 / 가중치는 그대로
+      MIN_TOTAL: 3, MAX_TOTAL: 5,   // 선택 문장 포함 총 문장 수 (연관 문장이 모자라 MIN_TOTAL 미만이면 출력하지 않고 안내만 한다)
+      MISSING_POLICY: 'print-anyway',   // 사진 / 설명이 등록되지 않은 문장이 있을 때: 'print-anyway' = 있는 것만 출력(누락은 화면 / 기록에 표시) · 'block' = 출력하지 않고 안내
+      IMAGE_TIMEOUT_MS: 15000,      // 사진 하나를 불러오는 최대 시간. 못 불러오면 출력하지 않고 다시 시도하게 한다
+      COOLDOWN_MS: 4000,            // 출력 성공 뒤 버튼을 다시 누를 수 있기까지 (중복 인쇄 방지)
     },
     PRINTER_IMAGE_WIDTH_PX: null,   // null = 프린터에도 archive PNG 를 그대로 보낸다. 숫자(px)를 주면 그 폭으로 따로 렌더링한 raster 를 프린터로 보낸다 (archive 는 그대로)
     // ── 씨앗 그림 / 공중 씨앗 (participant 화면). 값은 모두 시작점 — 화면을 보며 조정한다 ──
     SEED_HOVER_SCALE: 1.3,             // 모든 씨앗(가로선 아래 + 공중) hover 시 크기 (색 / opacity 변화 없음). drawer 는 click 으로만 열린다
     SEED_HOVER_TRANSITION_MS: 180,
+    FLOATING_SEED_ART: 'stone',        // 공중 씨앗 일러스트: 'stone' = assets/stone/stone1·2.svg / 'plant' = 기존 식물 씨앗 라인드로잉 (복원용)
+    FLOATING_STONES: Object.freeze([   // crop = [x, y, w, h] (SVG viewBox 좌표, 돌 영역 + 여백 6). full = 원본 viewBox 크기. SVG 파일 자체는 수정하지 않는다
+      Object.freeze({ href: 'assets/stone/stone1.svg', crop: Object.freeze([598, 1074, 482, 234]), full: Object.freeze([1683.78, 2381.1]) }),
+      Object.freeze({ href: 'assets/stone/stone2.svg', crop: Object.freeze([609, 1065, 387, 308]), full: Object.freeze([1683.78, 2381.1]) }),
+    ]),
+    GROUND_AT_TOP: true,                // true = 기준 가로선이 화면 맨 위(y=0)에 오고 그 위쪽(SEED 아이콘 영역)은 화면 밖. false = 이전 화면(가로선 위쪽 영역 표시). 좌표 / 데이터 / layout 은 그대로이고 표시 offset 만 바뀐다
+    LOCK_BASELINE_VERTICAL_DRAG: true,  // true = 마우스 드래그로 화면을 움직일 때 세로는 고정(기준선이 위아래로 안 움직임), 좌우만 이동. false = 이전 동작(상하 이동도 허용). 휠 / 스크롤바 세로 스크롤은 그대로
     ENABLE_FLOATING_SEEDS: true,       // 공중 씨앗 (씨앗 라인드로잉 SVG 가 있는 SEED 만 나온다. Layout Lab 에는 표시하지 않는다)
     FLOATING_SEED_CHUNK_WIDTH: 750,    // world x 를 이 폭의 chunk 로 나눈다 (종류마다 chunk 당 후보 1개 → 화면 폭 ≈ 2 chunk). 보이는 chunk + buffer 만 계산한다
     FLOATING_SEED_BUFFER_PX: 600,      // 화면 밖 이만큼까지 chunk 를 미리 만든다
@@ -272,14 +283,13 @@
     VIEW_ZOOM: Object.freeze({ STEP: 1.1, MIN: 0.7, MAX: 1.5 }),   // 사용자 zoom(+/−): finalScale = baseScale(폭 기준) × userZoom. 한 번에 ×1.1 / ÷1.1, userZoom 범위 0.7 ~ 1.5 (FHD 기준 최종 0.84 ~ 1.8). 저장하지 않는다 (새로고침 = 1)
     VIEW_SCALE_RESIZE_DEBOUNCE_MS: 200,   // 창 크기 / fullscreen 전환 후 scale 재계산까지의 debounce
     CANVAS_MARGIN: 80,
+    ROOTS_TOP_MARGIN: 70,   // roots: 메인 화면에서 캔버스 맨 위 ~ SEED 아이콘 위쪽 여백(world px). 뿌리 배치를 위한 값 — 화면을 보며 조정
     CANVAS_BOTTOM_MARGIN: 9.3,   // 메인 화면: 가로선 아래 씨앗 아이콘 ~ 캔버스 바닥 사이 여백 = (이 값 + 8) × VIEW_SCALE(기준 1.2) ≈ 22.5 화면 px (이전 17 → 32.5 화면 px 보다 10px 적다).
     CANVAS_BOTTOM_MARGIN_LAB: 17,   // Layout Lab(admin iframe)은 기존 값 그대로.
-    LOGO_FONT_SIZE: 28,   // 메인 화면 상단 타이틀 글자 크기(px). 타이틀은 #world 밖이라 VIEW_SCALE 의 영향을 받지 않는다 → 이전 33px 의 85%. (index.html CSS 의 33px 는 Layout Lab 용으로 그대로 둔다)
-    LOGO_TOP: 38,   // 메인 화면 상단 타이틀(#logo) 위 여백(px). 이전 28 (index.html CSS 값은 Layout Lab 용으로 그대로 둔다). 위 / 좌우 여백은 CANVAS_MARGIN 그대로
 
     // ── UI ───────────────────────────────────────────────────
     SHOW_DELETED_TEXT: false,   // soft-deleted 문장 text 표시 (false = 숨김). collision 정책과 무관한 렌더 전용
-    SHOW_DELETED_BRANCH: true,  // soft-deleted 노드의 branch 표시 (나중에 false 로 바꿔 흔적을 숨길 수 있다). collision 정책과 무관
+    SHOW_DELETED_BRANCH: false, // soft-deleted 노드의 branch(연결선) 표시. false = 삭제된 문장의 연결선도 화면에서 제외한다 (데이터는 soft delete 로 보존, 렌더링에서만 숨긴다). collision 정책과 무관
     SHOW_DELETE_BUTTON: true, // 최종 결과에서는 false (추후 관리자 모드에서만 노출)
     STORAGE_KEY: 'plant-tree-v2',   // v2: SEED 4개(forest) 스키마. v1(SEED 1개) 데이터는 건드리지 않는다
   });

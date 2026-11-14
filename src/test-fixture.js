@@ -51,8 +51,7 @@
   }
 
   /**
-   * @param o { PlantTree?, measure?, nodeMode?, config?, solver?, intros?, introTexts? }
-   *  o.intros = true 면 처음부터 SEED root + intro node 를 만들고(text 는 o.introTexts[seedId], 없으면 INITIAL_INTRO_TEXT; 빈 문자열도 node 는 만든다), 문장 25개는 intro 아래에 놓는다.
+   * @param o { PlantTree?, measure?, nodeMode?, config?, solver? }   SEED 는 문장 없는 anchor 이고 문장은 SEED 에 직접 매달린다 (고정 intro 없음).
    * @returns { tree, themeById:{nodeId→theme}, textBySeed, stats:{ total, perTree:{seedId→n}, depth, maxBranch, ms, attempts, conflicts, structural } }
    */
   function buildFixture(o) {
@@ -63,10 +62,10 @@
     let last = null;
     for (let attempt = 0; attempt < 14; attempt++) {
       const slotScale = 1 + 0.12 * attempt, baseLevels = [2 + (attempt >> 1), 2 + (attempt >> 1), 2 + (attempt >> 1), 2 + (attempt >> 1)];
-      const tree = new PlantTree({ nodeMode: o.nodeMode, measure: o.measure, solver: o.solver, config: o.config, seeds: o.intros ? Seeds.SEEDS.map((s) => Object.assign({}, s, { intro: { id: Seeds.introId(s.id), text: (o.introTexts && typeof o.introTexts[s.id] === 'string') ? o.introTexts[s.id] : (Seeds.INITIAL_INTRO_TEXT[s.id] || '') } })) : Seeds.SEEDS });
+      const tree = new PlantTree({ nodeMode: o.nodeMode, measure: o.measure, solver: o.solver, config: o.config, seeds: Seeds.SEEDS.map((s) => Object.assign({}, s, { anchor: true })) });
       const themeById = {}, treeIds = {};
       for (const s of Seeds.SEEDS) {
-        const list = data[s.id] || [], ids = [o.intros ? Seeds.introId(s.id) : s.id];   // ids[0] = 문장이 매달리는 최상위(intro 또는 SEED)   // fixture 문장이 아직 없는 SEED (양미역취 / 털물참새피)는 SEED 만
+        const list = data[s.id] || [], ids = [s.id];   // ids[0] = 문장이 매달리는 최상위(SEED)   // fixture 문장이 아직 없는 SEED (양미역취 / 털물참새피)는 SEED 만
         list.forEach((d, i) => {
           const pid = SHAPE[i] < 0 ? ids[0] : ids[SHAPE[i] + 1];
           const n = tree._newNode(pid, { text: d.text });     // solver 없이 직접 생성
@@ -91,11 +90,11 @@
     const depthOf = (n) => { let d = 0; for (let p = n; p.parentId; p = tree.nodes.get(p.parentId)) d++; return d; };
     const perTree = {}, perTreeDepth = {}, perTreeBranch = {};
     for (const n of tree.nodes.values()) {
-      const r = tree.rootOf(n.id); if (n.id === r || Seeds.isIntroId(n.id)) continue;   // intro 는 문장 수에 넣지 않는다
+      const r = tree.rootOf(n.id); if (n.id === r) continue;
       perTree[r] = (perTree[r] || 0) + 1; perTreeDepth[r] = Math.max(perTreeDepth[r] || 0, depthOf(n));
       perTreeBranch[r] = Math.max(perTreeBranch[r] || 0, n.children.length);
     }
-    for (const r of tree.roots) if (!o.intros) perTreeBranch[r] = Math.max(perTreeBranch[r], tree.nodes.get(r).children.length);
+    for (const r of tree.roots) perTreeBranch[r] = Math.max(perTreeBranch[r] || 0, tree.nodes.get(r).children.length);
     return { tree, themeById: last.themeById, stats: { total: Object.values(perTree).reduce((a, b) => a + b, 0), perTree, depth: perTreeDepth, maxBranch: perTreeBranch,
       ms: now() - t0, attempts: last.attempt + 1, conflicts: last.conflicts, structural: last.structural } };
   }

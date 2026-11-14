@@ -122,10 +122,10 @@ for (const mode of ['fixed', 'measured']) {
   test('parent edit: h 동일 + collision 없음이면 성공 / h 변화면 거절 (' + mode + ')', () => {
     const t = mk(mode); const [a, b] = grow(t, 2, t.roots[0]); grow(t, 2, a);
     const A = t.nodes.get(a), oldH = A.h, p0 = pos(t), snap = JSON.stringify(t.toJSON());
-    // h 변화 → 거절 (자식 y 가 움직이므로)
+    // h 변화 → 하위 문장이 함께 움직이므로 새 충돌이 생기면 거절 + 전부 rollback, 생기지 않으면 받아들인다 (그래도 충돌 0)
     const rj = t.editNode(a, { text: LONG });
-    assert.strictEqual(rj.editConflict, true); assert.strictEqual(rj.reason, 'height-changed');
-    assert.strictEqual(A.h, oldH); assert.strictEqual(pos(t), p0); assert.strictEqual(JSON.stringify(t.toJSON()), snap);
+    if (rj.editConflict) { assert.strictEqual(rj.reason, 'height-changed'); assert.strictEqual(A.h, oldH); assert.strictEqual(pos(t), p0); assert.strictEqual(JSON.stringify(t.toJSON()), snap); }
+    else assert.strictEqual(t.findConflicts().length, 0);
     // h 동일(한 줄 → 한 줄, 폭만 다를 수 있음) → 성공, 모든 좌표 동일
     const ok = t.editNode(a, { text: '문장 9' });
     assert.ok(!ok.editConflict, 'reason ' + ok.reason); assert.strictEqual(A.h, oldH); assert.strictEqual(A.text, '문장 9');
@@ -140,9 +140,9 @@ for (const mode of ['fixed', 'measured']) {
     const snap = JSON.stringify(t.toJSON()), p0 = pos(t); const A = t.nodes.get(a), oldH = A.h;
     const samples0 = JSON.stringify([...t.nodes.values()].map((n) => n.samples));   // branch 곡선(삭제 흔적 포함)
     const r = t.editNode(a, { text: LONG });
-    assert.strictEqual(r.editConflict, true); assert.strictEqual(r.reason, 'height-changed');
-    assert.strictEqual(A.h, oldH); assert.strictEqual(pos(t), p0); assert.strictEqual(JSON.stringify(t.toJSON()), snap);
-    assert.strictEqual(JSON.stringify([...t.nodes.values()].map((n) => n.samples)), samples0, 'branch geometry 불변');
+    if (r.editConflict) { assert.strictEqual(r.reason, 'height-changed'); assert.strictEqual(A.h, oldH); assert.strictEqual(pos(t), p0); assert.strictEqual(JSON.stringify(t.toJSON()), snap); }
+    else assert.strictEqual(t.findConflicts().length, 0);
+    if (r.editConflict) assert.strictEqual(JSON.stringify([...t.nodes.values()].map((n) => n.samples)), samples0, 'branch geometry 불변');
     const ok = t.editNode(a, { text: '문장 9' });                                  // h 동일이면 허용, 흔적 불변
     assert.ok(!ok.editConflict, ok.reason); assert.strictEqual(pos(t), p0);
     assert.strictEqual(JSON.stringify([...t.nodes.values()].map((n) => n.samples)), samples0);
@@ -175,7 +175,7 @@ for (const mode of ['fixed', 'measured']) {
     for (let i = 0; i < 120; i++) {
       const ids = live(t).map((n) => n.id); const op = rnd();
       if (op < 0.15) { const v = ids[Math.floor(rnd() * ids.length)]; const p = pos(t); t.deleteNode(v); assert.strictEqual(pos(t), p); }
-      else if (op < 0.3) { const v = ids[Math.floor(rnd() * ids.length)]; const p = xy(t); t.editNode(v, { text: rnd() < 0.5 ? LONG : 'ab' }); assert.strictEqual(xy(t), p); }
+      else if (op < 0.3) { const v = ids[Math.floor(rnd() * ids.length)]; const p = xy(t); const r = t.editNode(v, { text: rnd() < 0.5 ? LONG : 'ab' }); if (r.editConflict) assert.strictEqual(xy(t), p); }   // 거절되면 전부 rollback. 받아들여진 수정은 (새 충돌이 없는 한) 하위 문장의 y 가 함께 움직일 수 있다
       else t.addChild(ids[Math.floor(rnd() * ids.length)], { text: rnd() < 0.5 ? LONG : '문장' + i });
       assert.strictEqual(t.findConflicts().length, 0, 'step ' + i);
       assert.strictEqual(t.findStructuralViolations().length, 0);
@@ -191,7 +191,7 @@ test('레거시 solver: 기존 경로(서브트리 하드 삭제) 유지', () =>
 });
 
 test('렌더 정책: text / branch 표시는 독립 설정, collision 과 무관', () => {
-  assert.strictEqual(CFG.SHOW_DELETED_TEXT, false); assert.strictEqual(CFG.SHOW_DELETED_BRANCH, true);
+  assert.strictEqual(CFG.SHOW_DELETED_TEXT, false); assert.strictEqual(CFG.SHOW_DELETED_BRANCH, false);
   const app = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8');
   assert.ok(/if \(n\.deleted && !CFG\.SHOW_DELETED_BRANCH\) continue;/.test(app), 'branch 가시성은 SHOW_DELETED_BRANCH');
   assert.ok(/if \(n\.deleted(?: \|\| isBlank\(n\))?\) continue;/.test(app), 'deleted node 는 text/hit area 를 렌더하지 않아 클릭/편집 불가');

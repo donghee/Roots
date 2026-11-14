@@ -7,11 +7,11 @@
 <link rel="stylesheet" href="src/fonts.css">
 <link rel="stylesheet" href="src/popup.css">
 <style>
-  /* 화면 상단 타이틀(#logo) 전용 폰트 — 로컬 TTF (CDN 없음). 문장 node / admin 폰트와 무관 */
+  /* 식물 drawer 제목 전용 폰트 — 로컬 TTF (CDN 없음). 문장 node / admin 폰트와 무관 */
   @font-face { font-family: 'GabiaCheongyeon'; src: url('./assets/fonts/GabiaCheongyeon.ttf') format('truetype'); font-weight: normal; font-style: normal; font-display: swap; }
   :root {
     --bg: #fbfaf6; --ink: #1d1d1b; --muted: #77746b; --line: #1d1d1b;
-    --box: #ffffff; --seed: #d6402b; --target: #2a6fdb; --moved: #f08a00; --new: #2f9e5b;
+    --box: #ffffff; --seed: #d6402b; --search-hit: #e60000; --target: #2a6fdb; --moved: #f08a00; --new: #2f9e5b;
     --panel: #f1efe8; --panel-line: #d9d5c8;
     /* 클릭 가능한 요소의 손가락 커서 (직접 만든 SVG 48×48, hotspot = 검지 끝 18,3). 텍스트 입력과 disabled 요소에는 쓰지 않는다 */
     --cursor-finger: url("assets/cursor-finger.svg") 18 3, pointer;
@@ -22,7 +22,7 @@
   @media (prefers-color-scheme: dark) {
     :root { --bg: #171715; --ink: #ecebe5; --muted: #98958a; --line: #ecebe5; --box: #22221f;
             --panel: #1f1f1c; --panel-line: #34332e; --canvas-bg: var(--bg); --ui-ink: var(--ink); --cursor-pencil: url("assets/cursor-pencil-dark.svg") 1 31, pointer; }
-    .seed-art, .floating-seed, #server-indicator img { filter: invert(1); }   /* 씨앗 SVG 는 어두운 선(#231f20 계열)이라 다크 모드에서는 밝은 선으로 반전한다 (SVG 파일 자체는 수정하지 않는다) */
+    .seed-art, .floating-seed { filter: invert(1); }   /* 씨앗 SVG 는 어두운 선(#231f20 계열)이라 다크 모드에서는 밝은 선으로 반전한다 (SVG 파일 자체는 수정하지 않는다) */
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
@@ -48,12 +48,10 @@
   #stats { font: 12px/1.55 ui-monospace, Menlo, Consolas, monospace; background: var(--bg); border: 1px solid var(--panel-line);
            border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; }
   #stats .ok { color: var(--new); font-weight: 700; } #stats .bad { color: #c0392b; font-weight: 700; }
-  /* #stage: TREE 스크롤 영역(#viewport) + 그 위에 고정된 UI overlay(로고, 서버 indicator). overlay 는 world 좌표/스크롤과 무관하다 */
-  #stage { flex: 1; min-width: 0; height: 100%; position: relative; }
+  /* #stage: TREE 스크롤 영역(#viewport) + 그 위에 고정된 UI overlay(서버 상태 안내, zoom 컨트롤). overlay 는 world 좌표/스크롤과 무관하다 */
+  #stage { flex: 1; min-width: 0; height: 100%; position: relative; background: var(--canvas-bg); }
   #viewport { width: 100%; height: 100%; overflow: auto; display: flex; background: var(--canvas-bg); }
-  #logo { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none; user-select: none;
-          font: 400 33px/1.2 'GabiaCheongyeon', sans-serif; color: var(--ui-ink); letter-spacing: .02em; white-space: nowrap; }
-  /* 서버 장애 안내: 화면 상단 고정 한 줄 (로고 위 빈 영역). 흰 배경 / 검은 글씨 / border·shadow 없음 / 닫기 버튼 없음 / 클릭 통과 */
+  /* 서버 장애 안내: 화면 상단 고정 한 줄. 흰 배경 / 검은 글씨 / border·shadow 없음 / 닫기 버튼 없음 / 클릭 통과 */
   /* wrapper = #stage 전체 폭의 투명 clip 한 줄 (top 4px 유지). 내부 text 만 CSS animation 으로 오른쪽 바깥 → 왼쪽 바깥 이동 (JS timer 없음).
      이동 거리는 text 가 아니라 wrapper 폭(100cqw; 미지원 브라우저는 100vw) 기준: 시작 = text 왼쪽 끝이 wrapper 오른쪽 끝, 끝 = -100%(text 전체가 왼쪽 바깥) */
   #server-status { position: absolute; top: 4px; left: 0; right: 0; z-index: 4; overflow: hidden; text-align: left; container-type: inline-size;
@@ -62,16 +60,19 @@
   @keyframes server-status-flow { from { transform: translateX(100vw); transform: translateX(100cqw); } to { transform: translateX(-100%); } }
   @media (prefers-reduced-motion: reduce) { #server-status { text-align: center; } #server-status .server-status-text { animation: none; transform: none; } }   /* 정적 표시 (가운데) */
   #server-status[hidden] { display: none; }
-  /* 우측 상단 고정 태양 UI: wrapper(#solar-status) = [상태 정보 | 태양]. position: fixed = viewport 기준이라 TREE scroll / pan 과 무관, #world(VIEW_SCALE zoom) 밖.
-     wrapper 자체는 pointer-events: none (TREE 클릭 / pan 을 막지 않음). 태양만 pointer-events: auto → 태양 hover 시 상태 정보를 보이고(visibility), 그때만 정보도 pointer-events: auto 라서
-     마우스를 왼쪽 정보로 옮겨도 hover 가 유지된다 (정보 오른쪽 padding 이 태양과의 틈을 메운다). 숨겨진 정보는 클릭을 막지 않는다. opacity / 애니메이션 없음 */
-  #stage { --solar-right: 28px; }   /* 태양 / zoom 컨트롤이 공유하는 오른쪽 기준 (태양 오른쪽 끝) */
-  #stage.drawer-open { --solar-right: calc(var(--drawer-w, 380px) + 28px); }
-  #solar-status { position: fixed; top: 20px; right: var(--solar-right); z-index: 2; display: flex; align-items: flex-start; pointer-events: none; }
-  /* drawer 가 sun / zoom 컨트롤을 가리지 않도록 --solar-right 만 바뀐다 (위 #stage.drawer-open; layout 무영향) */
-  /* zoom 컨트롤(#zoom-control): 태양과 같은 세로축(중심 X 동일) + 화면 높이 정중앙. 폭 = --zoom-w. 래퍼는 pointer-events: none, 실제 + / − 버튼만 auto → TREE pan / 클릭을 막지 않는다 */
+  #stage { --zoom-right: 49px; }   /* zoom 컨트롤의 오른쪽 기준 */
+  #stage.drawer-open { --zoom-right: calc(var(--drawer-w, 380px) + 49px); }   /* drawer 가 zoom 컨트롤을 가리지 않도록 이 값만 바뀐다 (layout 무영향) */
+  /* 문장 검색창(#search): 오른쪽 상단 고정 (position: fixed = 브라우저 기준, TREE scroll / pan / 배율과 무관). 얇은 사각 테두리 + 돋보기, 그림자 / 장식 없음.
+     배경은 캔버스색 한 겹 — 뒤의 문장 / 연결선이 입력창 안으로 비치지 않게 한다. 설명 drawer 가 열리면 drawer 왼쪽으로 비킨다 */
+  #stage { --search-right: 28px; }
+  #stage.drawer-open { --search-right: calc(var(--drawer-w, 380px) + 28px); }
+  #search { position: fixed; top: 20px; right: var(--search-right); z-index: 2; width: 200px; height: 30px; display: flex; align-items: center; background: var(--canvas-bg); border: 1px solid var(--ui-ink); color: var(--ui-ink); }
+  #search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: inherit; font: 400 13px/1 var(--font); padding: 0 4px 0 9px; border-radius: 0; -webkit-appearance: none; appearance: none; }
+  #search input::placeholder { color: var(--muted); opacity: 1; }
+  #search svg { flex: none; width: 15px; height: 15px; margin-right: 8px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
+  /* zoom 컨트롤(#zoom-control): 화면 오른쪽 + 화면 높이 정중앙. 폭 = --zoom-w. 래퍼는 pointer-events: none, 실제 + / − 버튼만 auto → TREE pan / 클릭을 막지 않는다 */
   #zoom-control { --zoom-w: 48px; position: fixed; top: 50%; transform: translateY(-50%); z-index: 2; width: var(--zoom-w); aspect-ratio: 71.5346 / 130.379; pointer-events: none; user-select: none;
-                  right: calc(var(--solar-right) + var(--sun-w, 90px) / 2 - var(--zoom-w) / 2);
+                  right: var(--zoom-right);
                   --zoom-stroke: #231f20; --zoom-hover: #ececec; color: var(--zoom-stroke); }
   @media (prefers-color-scheme: dark) { #zoom-control { --zoom-stroke: var(--ui-ink); --zoom-hover: #2e2e2b; } }
   #zoom-control svg { display: block; width: 100%; height: 100%; overflow: visible; }
@@ -83,19 +84,14 @@
   #zoom-in  { top: 13.94%; height: 35.46%; border-radius: 999px 999px 0 0; }   /* 캡슐 위쪽 반 (y 18.18 → 64.41 / 130.379) */
   #zoom-out { top: 49.40%; height: 35.46%; border-radius: 0 0 999px 999px; }   /* 아래쪽 반 (64.41 → 110.64) */
   #zoom-control button:disabled { cursor: default; }
-  #solar-info { visibility: hidden; pointer-events: none; padding-right: 19px; text-align: right; user-select: none;   /* 투명 padding 19px + 글자 배경 padding 6px = 태양과 글자 사이 25px (hover 확대 이후 ≈11.5px). 투명 padding 은 hover 유지용 틈 */
                 font: 400 12px/1.5 var(--font); color: var(--ui-ink); font-variant-numeric: tabular-nums; }   /* 배경 / 테두리 / 그림자 / opacity 없음, 글자색 = 현재 기본 텍스트색 */
-  #solar-info .solar-info-text { display: block; white-space: pre; background: var(--canvas-bg); padding: 3px 6px; }   /* 글씨 뒤에만 작게 까는 배경 (라이트 = 흰색 / 다크 = 배경색): 열렸을 때 뒤의 문장과 겹쳐 보이지 않게 가린다 */
-  #solar-status:has(#server-indicator:hover, #solar-info:hover) #solar-info { visibility: visible; pointer-events: auto; }
-  #server-indicator { position: relative; flex: none; width: var(--sun-w, 90px); color: var(--ui-ink); pointer-events: auto; transform-origin: center; transition: transform var(--seed-hover-ms, 180ms) ease; }   /* 폭 90px (config SUN_SIZE), 높이는 SVG 비율대로 */
-  #server-indicator:hover { transform: scale(var(--seed-hover-scale, 1.3)); }   /* 중심 기준 확대: 크기만 (색 / opacity / glow 없음). 기존 SEED hover 와 같은 scale / transition 변수 */
   /* 오른쪽 정보 drawer: 오른쪽에 고정, viewport 높이 전체, 내용이 길면 내부 스크롤. 흰 배경 + 얇은 경계선, 그림자 없음 */
   #seed-drawer { position: absolute; top: 0; right: 0; bottom: 0; width: var(--drawer-w, 380px); max-width: 100%; z-index: 3; display: flex; flex-direction: column;
                  background: #fff; color: #000; border-left: 1px solid var(--panel-line); }
   #seed-drawer[hidden] { display: none; }
   #seed-drawer header { flex: none; display: flex; align-items: center; justify-content: flex-end; padding: 22px 24px 14px; }
   #seed-drawer-info { display: grid; grid-template-columns: 35% minmax(0, 1fr); column-gap: 14px; align-items: start; margin-top: 16px; }   /* 사진 아래 2단 (왼쪽 이름 35% / 오른쪽 정보 나머지) — 정보가 길어 줄바꿈돼도 이름 아래로 내려가지 않는다. 좁은 화면은 아래 media 에서 1단 */
-  #seed-drawer-title { margin: 0; white-space: pre-line; font: 400 20px/1.3 'GabiaCheongyeon', sans-serif; letter-spacing: .02em; }   /* 메인 상단 타이틀(#logo)과 같은 폰트(GabiaCheongyeon, 기존 @font-face 재사용), 크기만 drawer 용으로 작게. "갯오동나무\n(가칭)" 두 줄 */
+  #seed-drawer-title { margin: 0; white-space: pre-line; font: 400 20px/1.3 'GabiaCheongyeon', sans-serif; letter-spacing: .02em; }   /* GabiaCheongyeon (위 @font-face). "갯오동나무\n(가칭)" 두 줄 */
   #seed-drawer-facts { font: 13px/1.6 var(--font); margin-bottom: 4px; }   /* 마지막 정보 줄 ~ 본문 간격: 4(줄 아래 여백) + 4 + 18(본문 위 여백) = 26px. 정보가 없는 식물의 이름 ~ 본문 간격(18px)은 그대로 */   /* 학명 · 분류 · 생육형 …: 본문(14px)보다 1px 작게, 테마 기본 글자색 */
   #seed-drawer-facts[hidden] { display: none; }
   #seed-drawer-facts .info-row { margin: 0 0 4px; }
@@ -115,11 +111,9 @@
   #seed-drawer-notes p.fn-meta { display: grid; grid-template-columns: 3em minmax(0, 1fr); }   /* [라벨 3em][내용]: 참고. / 사진. 모두 같은 라벨 폭 → 내용 시작 x 동일. 두 번째 줄부터 라벨 칸은 비어 있다. 글씨 크기 / 줄 간격 / 색은 각주 목록과 같다 (위 규칙 상속) */
   #seed-drawer-notes .fn-num { font-size: .8em; line-height: 0; vertical-align: baseline; position: relative; top: -.4em; margin-right: 1px; }
   #seed-drawer-notes[hidden] { display: none; }
-  #server-indicator img { display: block; width: 100%; height: auto; position: relative; }
-  #server-indicator .sun-core { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 86.312798 / 83.379868; background: var(--canvas-bg); -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }   /* 태양 중앙 원 모양(mask)을 테마 배경색(--canvas-bg: 라이트 흰색 / 다크 배경색)으로 채워 뒤의 TREE 를 가린다. 광선은 가리지 않는다. 레이어: TREE < .sun-core < sun.svg 선(img) */
-  #world { flex: none; margin: auto auto 0 auto; position: relative; }   /* TREE svg + 공중 씨앗 layer 를 같은 world 좌표로 겹친다 (스크롤은 #viewport) */
+  #world { flex: none; margin: 0 auto auto auto; position: relative; }   /* TREE svg + 공중 씨앗 layer 를 같은 world 좌표로 겹친다 (스크롤은 #viewport) */
   #tree { display: block; }
-  #floating-seeds { position: absolute; left: 0; bottom: 0; pointer-events: none; overflow: visible; }   /* 빈 영역은 drag / scroll / node 클릭을 가로채지 않는다 */
+  #floating-seeds { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }   /* 빈 영역은 drag / scroll / node 클릭을 가로채지 않는다 */
   .floating-seed { pointer-events: auto; cursor: pointer; }
   .floating-seed .seed-scale { transform-box: fill-box; transform-origin: center; transition: transform var(--seed-hover-ms, 180ms) ease; }   /* 공중 씨앗: 회전은 바깥 g, hover 확대는 안쪽 image (크기만 — 색 / opacity 변화 없음) */
   .floating-seed:hover .seed-scale { transform: scale(var(--seed-hover-scale, 1.3)); }
@@ -129,7 +123,7 @@
   .branch { fill: none; stroke: var(--line); stroke-width: var(--branch-w, 1); stroke-linecap: round; }   /* 굵기는 config BRANCH_STROKE_WIDTH */
   .seed-icon { fill: var(--ui-ink); stroke: none; }   /* 항상 검정(라이트 모드에서 --ui-ink = #000). hover / 선택 색 변화 없음 */
   .node.seed text.t { text-decoration: none; }
-  .branch.deleted { /* soft-deleted 흔적: 기본은 일반 가지와 같게 표시 (SHOW_DELETED_BRANCH). 흐리게 하려면 여기서 */ }
+  .branch.deleted { /* soft-deleted 가지는 기본으로 그리지 않는다 (config SHOW_DELETED_BRANCH=false). true 로 바꿀 때의 스타일만 여기서 */ }
   /* 손가락 커서: macOS 기본 pointing-hand(30×32) 이미지를 2배(60×64)로 쓴다. 문장 위, 빈 화면 위, 드래그 중 모두 동일. hotspot = 집게손가락 끝 (13,8)×2 */
   #viewport { cursor: grab; } #viewport:active { cursor: grabbing; }   /* 빈 화면: 드래그로 이동 (누르고 있는 동안 grabbing) */
   .node { cursor: var(--cursor-pencil); }                               /* 문장 / SEED: 클릭 → 문장 쓰기 */
@@ -143,28 +137,37 @@
   svg.sway .sway-tree { animation: sway-tree var(--td) ease-in-out var(--tp) infinite; }
   svg.sway .sway-node { animation: sway-node var(--nd) ease-in-out var(--np) infinite; }
   @media (prefers-reduced-motion: reduce) { svg.sway .sway-tree, svg.sway .sway-node { animation: none; } }
-  /* viewer (작성 token 없음 / 권한 확인 전): 문장 node 는 선택할 수 없다 — 클릭 / hover / 선택 상태 없음. SEED 는 그대로 클릭 가능 (식물 정보 drawer) */
-  svg.viewer .node.seed { cursor: var(--cursor-finger); }   /* viewer 의 씨앗은 drawer 용 클릭이라 기존 커서 유지 */
-  svg.viewer .node:not(.seed) { pointer-events: none; cursor: auto; }   /* 첫 문장(intro)도 일반 문장이라 viewer 는 클릭 없음 (씨앗 그림은 drawer 용으로 클릭 가능) */
   #viewport { user-select: none; -webkit-user-select: none; }
   /* 노드 박스는 화면에 그리지 않는다: 투명 hit area 만 있고, 상태(선택/이동/신규)는 글자 색으로만 표시 */
   .node rect.hit { fill: transparent; stroke: none; }
   .node rect.hit.dbg { stroke: #888; stroke-width: 1; stroke-dasharray: 3 2; }
   .node text { fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .node:hover text.t { fill: var(--seed); }   /* hover: 문장 색만 빨강(--seed)으로 바뀐다 (형광펜/밑줄 없음). 선택(.target)은 색을 바꾸지 않는다 — class 는 내부용으로만 남는다 */
+  .node.found text.t { fill: var(--search-hit); }   /* 검색 결과: 문장 전체 글자색 (빨강은 :root 의 --search-hit 한 곳). 선택(.target)은 색을 바꾸지 않으므로 충돌 없음 */
   .node.moved text.t { fill: var(--moved); }
   .node.fresh text.t { fill: var(--new); }
   #mode-link, #solver-link, #font-link { color: var(--target); font-size: 12px; }
   #ground { stroke: var(--line); stroke-width: var(--ground-w, 1); }   /* 불투명도는 branch 와 동일(1) */
   /* 팝업의 색 / 테두리 / 모서리 / 버튼 / 입력창 스타일은 src/popup.css (공통). 여기에는 크기 / 배치만 둔다 */
+  /* 문장 선택 팝업(#selection): 읽기 전용 */
+  #selection { position: relative; width: max(340px, min(440px, 92vw)); max-height: 90vh; overflow-y: auto; padding: 44px 36px 28px; text-align: center; background: #fff; border: 1px solid #000; border-radius: 0; box-shadow: none; }
+  #selection .dlg-close { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  #selection .dlg-close:hover { background: transparent; }
+  #selection .dlg-close:focus, #selection .dlg-close:focus-visible, #selection .dlg-close:active { outline: none; box-shadow: none; background: transparent; }   /* 팝업이 열릴 때 자동 포커스로 생기는 네모 테두리 제거 */
+  #selection .dlg-close svg { display: block; width: 18px; height: 18px; margin: auto; stroke: #000; stroke-width: 1.2; fill: none; }
+  /* 선택 문장: 메인 화면 SVG 가 실제로 쓴 줄 배열(node.lines)을 한 줄씩 그대로 놓는다. 팝업 폭에 맞춰 다시 줄바꿈하지 않는다(nowrap). 줄 간격 = 메인과 같은 비율, 색은 항상 검정(검색 빨강 없음) */
+  #selection .ctx { margin: 0 auto 8px; max-height: none; overflow: visible; font-family: var(--node-font, inherit); font-weight: 500; font-size: 17px; line-height: calc(19 / 13); color: #000; text-align: center; }
+  #selection .ctx .sel-line { white-space: nowrap; }
+  #selection .actions { justify-content: center; margin-top: 30px; }   /* 문장 ↔ 버튼 간격 = ctx 아래 8px + 30px = 38px */
+  #selection .actions .spacer { display: none; }
+  #selection #sel-find { box-sizing: border-box; width: 100px; height: 32px; padding: 0; line-height: 1; white-space: nowrap; font-size: 15px;   /* 글씨 15px, 박스 100 × 32px 고정 */
+     background: #fff; color: #000; border: 1px solid #000; border-radius: 0; box-shadow: none; font-weight: 500; }
   dialog { padding: 16px 18px; width: min(420px, 92vw); }
   dialog h3 { margin: 0 0 4px; font-size: 14px; }
   dialog .ctx { font-size: 12px; margin-bottom: 10px; max-height: 3.2em; overflow: hidden; }
   dialog textarea, dialog input[type=text] { width: 100%; font: inherit; padding: 7px 8px; margin: 3px 0 10px; }
   dialog textarea { min-height: 74px; resize: vertical; }
   dialog .count { text-align: right; font-size: 12px; margin: -7px 0 8px; }
-  /* 새 문장 쓰기 팝업(#editor) 전용: 우측 상단 X 닫기 — dialog 안 absolute 배치, 제목 / 입력창과 겹치지 않도록 ctx 오른쪽 여백을 둔다 */
-  #editor .dlg-close { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; padding: 0; border: 0; font-size: 22px; line-height: 1; }
   /* 선택 문장(.ctx): 공통 dialog .ctx 의 max-height 3.2em + overflow hidden 때문에 3줄 이후가 잘렸다 → 이 팝업만 전체 표시 (줄바꿈 허용, 말줄임 / line-clamp 없음).
      팝업은 내용 높이(auto)로 늘어나고, viewport 를 넘을 만큼 길 때만 선택 문장 영역 안에서 세로 스크롤 (입력창 / 저장 / X 는 항상 보인다). 260px = 선택 문장 밖의 팝업 구성(패딩 · 입력창 · 카운터 · 이름 · 저장) 높이 여유 */
   #editor { max-height: 90vh; }
@@ -189,7 +192,7 @@
   #ps-body p:last-child { margin-bottom: 0; }
   #ps-attr { margin-top: calc(var(--print-gap-body-attribution-mm) * 1mm); font-weight: var(--print-attribution-weight); font-size: calc(var(--print-attribution-size-mm) * 1mm); line-height: var(--print-attribution-line-height); color: var(--print-attribution-color); }
   #ps-attr[hidden] { display: none; }
-  #ps-foot { margin-top: calc(var(--print-gap-footer-mm) * 1mm); text-align: left; font-weight: var(--print-footer-weight); font-size: calc(var(--print-footer-size-mm) * 1mm); line-height: var(--print-footer-line-height); }
+  #ps-foot { white-space: pre-line; margin-top: calc(var(--print-gap-footer-mm) * 1mm); text-align: left; font-weight: var(--print-footer-weight); font-size: calc(var(--print-footer-size-mm) * 1mm); line-height: var(--print-footer-line-height); }
   .actions { display: flex; gap: 8px; align-items: center; }
   .actions .spacer { flex: 1; }
   .notice { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: transparent; }   /* 안내 popup 뒤: 흐림 없음 (전체 화면을 덮어 클릭만 막는다) */
@@ -209,11 +212,7 @@
 <div id="stage">
   <main id="viewport"><div id="world"><svg id="tree" xmlns="http://www.w3.org/2000/svg"></svg><svg id="floating-seeds" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg></div></main>
   <div id="server-status" role="status" aria-live="polite" hidden></div>   <!-- 서버 장애 시에만 표시. 문구는 config UI_TEXT.SERVER_DOWN -->
-  <div id="logo"></div>   <!-- 문구는 config SITE_TITLE (출력물과 공유) -->
-  <div id="solar-status">
-    <div id="solar-info" aria-label="태양광 서버 상태"></div>   <!-- src/solar-status.js 가 5줄을 채운다 (평소 숨김, 태양 hover 시 표시) -->
-    <div id="server-indicator" aria-label="서버 사용량" role="img"></div>
-  </div>
+  <div id="search" role="search"><input id="search-input" type="text" placeholder="문장 검색" aria-label="문장 검색" autocomplete="off" spellcheck="false"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.6"/><path d="M10.3 10.3 14.2 14.2"/></svg></div>
   <div id="zoom-control" role="group" aria-label="화면 확대 / 축소">   <!-- assets/icons/plus-minus.svg 의 path 를 그대로 inline (테마 색만 CSS 변수로). 버튼 2개가 위 / 아래 반쪽 위에 투명하게 겹친다. src/app.js 가 동작을 건다 -->
     <svg viewBox="0 0 71.5346 130.379" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <defs><clipPath id="zc-cap"><path d="M 35.539062 110.640625 C 25.328125 110.640625 17.046875 102.359375 17.046875 92.148438 L 17.046875 36.671875 C 17.046875 26.460938 25.328125 18.179688 35.539062 18.179688 C 45.753906 18.179688 54.03125 26.460938 54.03125 36.671875 L 54.03125 92.148438 C 54.03125 102.359375 45.753906 110.640625 35.539062 110.640625"/></clipPath></defs>
@@ -241,6 +240,12 @@
   </aside>
 </div>
 
+<dialog id="selection">
+  <!-- 문장 선택 팝업 (읽기 전용): 선택한 문장 + 위치 찾기 버튼. 입력창 · 저장 버튼 없음 -->
+  <button type="button" id="sel-close" class="dlg-close" aria-label="닫기"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 3 15 15M15 3 3 15"/></svg></button>
+  <div class="ctx" id="sel-text"></div>
+  <div class="actions"><button type="button" id="sel-find" class="primary">위치 찾기</button></div>
+</dialog>
 <dialog id="print-preview">
   <h3>출력 미리보기 (개발용)</h3>
   <!-- 실제 출력 영역(#print-sheet)만 PNG 가 된다. 아래 debug / 버튼 / 알림은 개발 UI 라서 인쇄·PNG 에 들어가지 않는다 -->
@@ -249,19 +254,6 @@
   <div id="pv-status" class="meta" style="margin-top:8px"></div>
   <div class="actions" style="margin-top:10px"><span class="spacer"></span><button type="button" id="pv-save" class="primary">PNG + 기록 저장</button><button type="button" id="pv-close">닫기</button></div>
   <div class="notice" hidden><div class="notice-box" role="alertdialog" aria-live="assertive"><p class="notice-message"></p><button class="notice-ok" type="button"></button></div></div>
-</dialog>
-<dialog id="editor">
-  <form method="dialog" id="editor-form">
-    <button type="button" id="ed-cancel" class="dlg-close" aria-label="새 문장 쓰기 닫기">×</button>   <!-- 우측 상단 X: 기존 취소 버튼(#ed-cancel)과 같은 id / 같은 닫기 로직 -->
-    <div class="ctx" id="ed-ctx"></div>
-    <textarea id="ed-text" placeholder="문장을 입력하세요" aria-label="문장"></textarea>
-    <div id="ed-count" class="count" aria-live="polite"></div>
-    <input type="text" id="ed-name" placeholder="이름 (선택)" aria-label="이름" autocomplete="off">   <!-- 브라우저 autofill / 과거 입력값 제안 끔 (이 입력창만) -->
-    <div class="actions">
-      <span class="spacer"></span>
-      <button type="button" id="ed-save" class="primary">저장</button>
-    </div>
-  </form>
 </dialog>
 
 <div id="notice" class="notice" hidden><div class="notice-box" role="alertdialog" aria-live="assertive"><p class="notice-message"></p><button class="notice-ok" type="button"></button></div></div>
@@ -282,10 +274,10 @@
 <script src="src/content-filter.js"></script>
 <script src="src/print.js"></script>
 <script src="src/print-render.js"></script>
+<script src="src/place-find.js"></script>
 <script src="src/sway.js"></script>
 <script src="src/auth-client.js"></script>
 <script src="src/tree-repository.js"></script>
-<script src="src/solar-status.js"></script>
 <script src="src/app.js"></script>
 </body>
 </html>

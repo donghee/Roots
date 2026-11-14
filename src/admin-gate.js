@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   const Auth = window.PlantTreeAuth, gate = document.getElementById('gate');
-  const SCRIPTS = ['src/config.js', 'src/repair.js', 'src/forest.js', 'src/layout.js', 'src/seeds.js', 'src/tree-repository.js', 'src/seed-descriptions.js', 'src/admin-data.js', 'src/admin.js'];
+  const SCRIPTS = ['src/config.js', 'src/repair.js', 'src/forest.js', 'src/layout.js', 'src/seeds.js', 'src/floating-seeds.js', 'src/relayout.js', 'src/tree-repository.js', 'src/seed-descriptions.js', 'src/admin-data.js', 'src/admin.js'];
   const loadScript = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load failed: ' + src)); document.body.appendChild(s); });
 
   function say(text, withLink) {

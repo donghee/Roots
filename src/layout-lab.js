@@ -107,9 +107,9 @@
     return m === 'short' ? pick(SHORT) : m === 'long' ? pick(LONG) : Math.random() < 0.5 ? pick(SHORT) : pick(LONG);
   }
 
-  // ── intro invariant: 모든 SEED 는 intro 를 정확히 하나 가진다. 개발도구는 SEED root 에 직접 문장을 달지 않고 intro 아래에 단다 ──
-  const requireIntros = () => A.ensureIntros(A.tree);   // 없는 intro 만 복구 (있으면 text / id 불변)
-  const parentFor = (id) => { const n = A.tree.nodes.get(id); return n && !n.parentId ? A.Seeds.introId(id) : id; };   // root → 그 SEED 의 intro
+  // SEED 에는 고정 첫 문장(intro)이 없다 — SEED root 에도 문장을 직접 달 수 있다 (parentFor 는 그대로 id).
+  const requireIntros = () => {};
+  const parentFor = (id) => id;
 
   /** n개 연속 추가하고 결과를 합산한다. */
   function addMany(parentId, n) {
@@ -152,7 +152,7 @@
   function demoDense() {
     A.tree = A.newTree(A.tree);
     A.lastAdded = [];
-    const seedId = A.Seeds.introId(A.tree.roots[0]);   // 문장은 intro 아래에
+    const seedId = A.tree.roots[0];   // 문장은 SEED 에 직접
     const mk = (pid, text) => A.tree.addChild(pid, { text, name: '' }).node;
     const l1 = ['잎', '비가 온다', '바람'].map((t) => mk(seedId, t));
     const l2 = [];
@@ -169,10 +169,10 @@
   // ── 테스트 fixture (개발용): TEST_SENTENCES 100개를 solver 없이 직접 배치한다. theme 은 평가용 표시일 뿐 알고리즘 입력이 아니다 ──
   const themeByText = new Map(Object.values(window.PlantTreeTestSentences.TEST_SENTENCES).flat().map((d) => [d.text, d.theme]));
   $('#rel-fixture').onclick = () => {
-    if (!confirm('현재 트리를 지우고 테스트 문장 100개(SEED 5개 (문장은 25개씩, intro 유지))로 바꿀까요?')) return;
+    if (!confirm('현재 트리를 지우고 테스트 문장 100개(SEED 5개, 문장은 25개씩)로 바꿀까요?')) return;
     A.cancelAnim();
-    const fx = window.PlantTreeTestFixture.buildFixture({ PlantTree: A.PlantTree, measure: A.measure, nodeMode: A.NODE_MODE, solver: A.SOLVER, intros: true, introTexts: A.introTextsOf(A.tree) });
-    A.tree = A.ensureIntros(fx.tree); A.targetId = A.tree.roots[0]; A.lastAdded = []; A.resetView();
+    const fx = window.PlantTreeTestFixture.buildFixture({ PlantTree: A.PlantTree, measure: A.measure, nodeMode: A.NODE_MODE, solver: A.SOLVER, intros: false });
+    A.tree = fx.tree; A.targetId = A.tree.roots[0]; A.lastAdded = []; A.resetView();
     A.commit(null, []); A.frameInitial();
     const st = fx.stats, el = $('#rel-status'); el.hidden = false;
     el.textContent = `문장 ${st.total}개 (${Object.values(st.perTree).join(' / ')}) · 생성 ${st.ms.toFixed(1)}ms · 충돌 ${st.conflicts} · solver 미사용`;
@@ -220,7 +220,7 @@
     if (A.offline && !['center', 'export'].includes(btn.dataset.act)) return;   // 장애 중 개발 패널의 TREE 변경 버튼도 차단
     switch (btn.dataset.act) {
       case 'add': addMany(A.targetId, n); break;
-      case 'seed-child': requireIntros(); A.targetId = A.Seeds.introId(A.tree.rootOf(A.targetId) || A.tree.roots[0]); addMany(A.targetId, 1); break;
+      case 'seed-child': A.targetId = A.tree.rootOf(A.targetId) || A.tree.roots[0]; addMany(A.targetId, 1); break;
       case 'mid': A.targetId = pickMiddleNode().id; addMany(A.targetId, 1); break;
       case 'tight': A.targetId = pickTightNode().id; addMany(A.targetId, 1); break;
       case 'demo': {
@@ -246,7 +246,7 @@
         break;
       }
       case 'reset':
-        if (!confirm('SEED 와 첫 문장(intro)만 남기고 아래 문장을 모두 지울까요?')) break;
+        if (!confirm('SEED 만 남기고 모든 문장을 지울까요? (잠긴 문장이 있으면 서버가 저장을 거절하고 이전 상태로 되돌립니다)')) break;
         A.tree = A.newTree(A.tree); A.targetId = A.tree.roots[0]; A.lastAdded = []; A.resetView();
         A.commit(null, []); A.frameInitial(); break;
       case 'export': {
@@ -257,7 +257,7 @@
       }
       case 'import': {
         const raw = prompt('JSON 붙여넣기'); if (!raw) break;
-        try { A.tree = A.ensureIntros(A.PlantTree.fromJSON(JSON.parse(raw), { measure: A.measure, nodeMode: A.NODE_MODE, solver: A.SOLVER })); A.targetId = A.tree.roots[0]; A.lastAdded = []; A.resetView(); A.commit(null, []); A.frameInitial(); }
+        try { A.tree = A.PlantTree.fromJSON(JSON.parse(raw), { measure: A.measure, nodeMode: A.NODE_MODE, solver: A.SOLVER }); A.targetId = A.tree.roots[0]; A.lastAdded = []; A.resetView(); A.commit(null, []); A.frameInitial(); }
         catch (err) { alert('불러오기 실패: ' + err.message); }
         break;
       }

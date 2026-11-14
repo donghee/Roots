@@ -77,7 +77,7 @@ test('shell injection 방지: printer 이름 검증 + subprocess 는 인자 배�
 
 test('client 순서: TREE saved 일 때만 archiveAndPrint, 출력 버튼 없음 (정적 검사)', () => {
   const app = read('src/app.js'), html = read('index.html');
-  assert.ok(/if \(st === 'saved'\) \{ if \(comp\) archiveAndPrint\(comp\)/.test(app));
+  assert.ok(/if \(st === 'saved' && printIt\) \{ if \(comp\) archiveAndPrint\(comp\)/.test(app));
   assert.ok(!html.includes('id="ed-preview"') && !/>출력[^<]*</.test(html.slice(html.indexOf('<dialog id="editor">'), html.indexOf('</dialog>', html.indexOf('<dialog id="editor">')))));
   assert.ok(/print: true/.test(app) && !/window\.print\(/.test(app));
 });

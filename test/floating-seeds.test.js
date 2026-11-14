@@ -8,6 +8,8 @@ function test(name, fn) { try { fn(); passed++; console.log('  ok  ' + name); } 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const IDS = Seeds.SEEDS.map((s) => s.id), none = { rects: [] }, aspect = () => 1;
 
+// 앱에는 고정 intro 가 없다. 이 테스트들은 'SEED 아래 첫 문장 1개'를 쓰는 solver fixture 로만 쓴다 (PlantTree 의 seeds[].intro 옵션).
+const introId = (seedId) => 'intro-' + String(seedId).replace(/^seed-/, '');
 test('같은 chunk 는 다시 계산해도 위치 / 크기 / 회전 / opacity / seedId 가 같다 (Math.random 없음)', () => {
   const a = F.placeChunk(3, CFG, IDS, aspect, none), b = F.placeChunk(3, CFG, IDS, aspect, none);
   assert.deepStrictEqual(a, b); assert.ok(a.length > 0);
@@ -103,7 +105,7 @@ test('연결(정적): seedSvg 필드 / 가로선 아래 씨앗 hover scale 1.3 (
 });
 
 test('가지는 장애물이 아니다 / 씨앗은 문장 사이(TREE 안쪽)에도 남는다 / 위쪽으로 몰리지 않는다', () => {
-  const t = new PlantTree({ nodeMode: 'measured', solver: 'repair', seeds: Seeds.SEEDS.map((s) => Object.assign({}, s, { intro: { id: Seeds.introId(s.id), text: '첫 문장입니다 ' + s.name } })) });
+  const t = new PlantTree({ nodeMode: 'measured', solver: 'repair', seeds: Seeds.SEEDS.map((s) => Object.assign({}, s, { intro: { id: introId(s.id), text: '첫 문장입니다 ' + s.name } })) });
   for (let i = 0; i < 12; i++) for (const r of t.roots) { const ids = [...t.nodes.keys()].filter((k) => t.rootOf(k) === r && k !== r); t.addChild(ids[(i * 7) % ids.length], { text: '문장 ' + i + ' ' + r }); }
   t.recompute(); const ob = F.buildObstacles(t.order);
   assert.strictEqual(ob.rects.length, t.order.filter((n) => !n.deleted && n.w > 0).length, 'root anchor 제외 문장 box 만'); assert.ok(!('pts' in ob), '가지 표본점 없음');
@@ -121,7 +123,7 @@ test('가지는 장애물이 아니다 / 씨앗은 문장 사이(TREE 안쪽)에
 });
 
 test('고정 씨앗 장애물: 새 문장이 씨앗 bbox 를 피한다 / 씨앗 위치는 TREE 와 무관 / 기존 TREE 대규모 이동 없음 / 가지는 통과 가능 / 저장 안 됨', () => {
-  const mk = () => new PlantTree({ nodeMode: 'measured', solver: 'repair', seeds: Seeds.SEEDS.map((s) => Object.assign({}, s, { intro: { id: Seeds.introId(s.id), text: '첫 문장입니다 ' + s.name } })) });
+  const mk = () => new PlantTree({ nodeMode: 'measured', solver: 'repair', seeds: Seeds.SEEDS.map((s) => Object.assign({}, s, { intro: { id: introId(s.id), text: '첫 문장입니다 ' + s.name } })) });
   const a = mk(), root = a.nodes.get(a.roots[2]), cx = root.x;
   // 씨앗 위치 = (chunk, 종류) 만의 함수 → 문장이 늘어도 같다 (장애물 인자 없음)
   const before = F.placeChunk(0, CFG, IDS, aspect, none), after = (a.addChild('intro-ragweed', { text: '문장' }), F.placeChunk(0, CFG, IDS, aspect, none));
@@ -146,7 +148,7 @@ test('고정 씨앗 장애물: 새 문장이 씨앗 bbox 를 피한다 / 씨앗 
 });
 
 test('씨앗이 첫 후보 자리에 있어도 no-space 가 아니라 주변 빈 자리에 배치 / 기존 문장이 씨앗과 겹쳐 있어도 막히지 않음 / (정말 공간이 없는 경우는 기존 repair / budget 테스트가 계속 검증)', () => {
-  const t = new PlantTree({ nodeMode: 'measured', solver: 'repair', seeds: Seeds.SEEDS.map((s) => Object.assign({}, s, { intro: { id: Seeds.introId(s.id), text: '첫 문장 ' + s.name } })) });
+  const t = new PlantTree({ nodeMode: 'measured', solver: 'repair', seeds: Seeds.SEEDS.map((s) => Object.assign({}, s, { intro: { id: introId(s.id), text: '첫 문장 ' + s.name } })) });
   const intro = t.nodes.get('intro-ragweed'); t.recompute();
   const first = t.addChild('intro-ragweed', { text: '기존 문장' }).node;   // 씨앗을 알기 전에 놓인 문장
   const S = CFG.SEED_ICON_SIZE;
@@ -165,13 +167,13 @@ test('씨앗이 첫 후보 자리에 있어도 no-space 가 아니라 주변 빈
 });
 
 test('최종 검증: 여러 위치 / forest fallback 에서도 새 문장은 어느 씨앗과도 겹치지 않고, 이동한 기존 문장이 새로 겹치지 않으며, 씨앗 / TREE JSON 은 그대로', () => {
-  const mkT = () => new PlantTree({ nodeMode: 'measured', solver: 'repair', seeds: Seeds.SEEDS.map((s) => Object.assign({}, s, { intro: { id: Seeds.introId(s.id), text: '첫 문장 ' + s.name } })) });
+  const mkT = () => new PlantTree({ nodeMode: 'measured', solver: 'repair', seeds: Seeds.SEEDS.map((s) => Object.assign({}, s, { intro: { id: introId(s.id), text: '첫 문장 ' + s.name } })) });
   const t = mkT(); t.recompute();
   const all = []; for (let c = -3; c <= 12; c++) all.push(...F.placeChunk(c, CFG, IDS, () => 0.8, none));
   const boxes = all.map((p) => { const [hx, hy] = F.halfExtents(p.w, p.h, p.rot); return { x: p.x, y: p.y - hy, w: 2 * hx, h: 2 * hy }; });
   t.setFixedObstacles(boxes); const snap = JSON.stringify(t.fixedBoxes);
   const overlap = (n) => t.fixedConflictsFor(n).length > 0;
-  const parents = t.roots.map((r) => Seeds.introId(r)); let forest = 0, added = 0, before0;
+  const parents = t.roots.map((r) => introId(r)); let forest = 0, added = 0, before0;
   for (let i = 0; i < 60; i++) {
     const was = new Set(t.order.filter((n) => n.parentId && overlap(n)).map((n) => n.id));
     const pid = i % 3 === 0 ? parents[i % parents.length] : t.order.filter((n) => n.parentId && !n.deleted && n.text)[(i * 7) % t.order.filter((n) => n.parentId && !n.deleted && n.text).length].id;
@@ -190,7 +192,7 @@ test('최종 검증: 여러 위치 / forest fallback 에서도 새 문장은 어
 test('고정 씨앗 장애물 정적 연결: app 은 새 문장 직전에 화면의 씨앗만 전달, 위치는 장애물 없이 계산, hover / click 그대로', () => {
   const app = read('src/app.js');
   assert.ok(/tree\.setFixedObstacles\(seedObstacles\(\)\);[^\n]*\n\s*const r = tree\.addChild\(editing/.test(app));
-  assert.ok(/placeChunk\(c, CFG, ids, \(id\) => seedArt\[id\]\.aspect, NO_TREE\)/.test(app) && !/buildObstacles/.test(app));
+  assert.ok(/placeChunk\(c, CFG, ids, \(id\) => fArt\(id\)\.aspect, NO_TREE\)/.test(app) && !/buildObstacles/.test(app));
   assert.strictEqual(CFG.SEED_HOVER_SCALE, 1.3); assert.strictEqual(CFG.FLOATING_SEED_PER_KIND, 2); assert.ok(/drawer\.open\(el\.dataset\.seed\)/.test(app));
   assert.ok(CFG.FLOATING_SEED_OBSTACLE_MARGIN + CFG.BOX_CLEARANCE <= 8);
 });

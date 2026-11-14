@@ -55,6 +55,29 @@
     return lines.length ? lines : [''];
   }
 
+  // ── 강제 줄바꿈: 문장 안의 `|` 는 줄바꿈 표시이고 `\|` 는 글자 '|' 이다. 측정 · 자동 줄바꿈 · SVG · 검색 · 출력이 모두 이 규칙 하나를 쓴다. DB 에는 입력한 그대로(`|` 포함) 저장한다 ──
+  /** text → 강제 줄바꿈으로 나뉜 줄 조각들 (빈 조각 제외, `\|` 는 글자 '|'). 조각이 없으면 [''] */
+  function splitForced(text) {
+    const parts = [''];
+    const s = String(text == null ? '' : text);
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === '\\' && s[i + 1] === '|') { parts[parts.length - 1] += '|'; i++; }
+      else if (ch === '|') parts.push('');
+      else parts[parts.length - 1] += ch;
+    }
+    const out = parts.filter((x) => x.trim() !== '');
+    return out.length ? out : [''];
+  }
+  /** `|` 줄바꿈을 공백으로 풀어 한 줄로 만든 글 (검색 · 선택 팝업 · 출력 · 관련 문장용; `|` 기호는 남지 않는다) */
+  function plainText(text) { return splitForced(text).map((x) => x.trim()).filter(Boolean).join(' '); }
+  /** 강제 줄바꿈 + 각 줄 안의 자동 줄바꿈 */
+  function breakLines(text, maxWidth, measure) {
+    const lines = [];
+    for (const seg of splitForced(text)) for (const ln of wrapText(seg, maxWidth, measure)) lines.push(ln);
+    return lines.length ? lines : [''];
+  }
+
   function fitText(text, maxWidth, measure) {
     if (measure(text) <= maxWidth) return text;
     const chars = Array.from(text);
@@ -93,7 +116,8 @@
     _newNode(parentId, data) {
       const node = {
         id: 'n' + this._nextId++, parentId, children: [],
-        text: data.text || '', name: data.name || '', deleted: data.deleted === true,
+        text: data.text || '', name: data.name || '', deleted: data.deleted === true, locked: data.locked === true,
+        authorType: data.authorType === 'admin' || data.authorType === 'participant' ? data.authorType : undefined,   // 서버가 정한다 (client 가 만든 node 는 저장 후 서버 값이 들어온다)
         dx: 0, level: 1, seq: this._nextSeq++,
         lines: [], w: 0, h: 0,
         x: 0, y: 0, top: 0, samples: null, bbox: null,
@@ -115,7 +139,7 @@
       const m = (s) => this.measure(s, weight);
       if (node.parentId === null && !node.text) { node.lines = []; node.fontWeight = weight; node.w = 0; node.h = 0; return; }   // 문장 없는 SEED root = 크기 0 anchor
       const inner = c.NODE_WIDTH - 2 * c.NODE_PAD;
-      node.lines = wrapText(node.text, inner, m);
+      node.lines = breakLines(node.text, inner, m);
       node.fontWeight = weight;
       if (this.nodeMode === 'measured') {
         let tw = 0;
@@ -149,7 +173,8 @@
     _createSeeds(list) {
       const n = list.length, gap = this.cfg.INITIAL_SEED_GAP;
       list.forEach((s, i) => {
-        const root = this.addSeed({ id: s.id, name: s.name, text: s.intro ? '' : s.name, dx: Math.round((i - (n - 1) / 2) * gap) });
+        const root = this.addSeed({ id: s.id, name: s.name, text: s.intro || s.anchor ? '' : s.name,   // anchor: 문장 없는 크기 0 SEED (첫 문장은 관리자가 직접 child 로 단다)
+          dx: Math.round((i - (n - 1) / 2) * gap) });
         if (!s.intro) return;
         const savedId = this._nextId, c = this._newNode(root.id, { text: s.intro.text || '' });
         this.nodes.delete(c.id); this._nextId = savedId; c.id = s.intro.id; this.nodes.set(c.id, c);
@@ -977,18 +1002,17 @@
       if (n.deleted) return fail('deleted');
       if (n.parentId === null) return fail('seed');          // SEED(이름)는 문장 편집 대상이 아니다
       this.recompute();
+      const keyOf = (c) => c.type === 'box' ? 'b:' + [c.a.id, c.b.id].sort().join('|') : 'r:' + c.c.id + '|' + c.b.id;
+      const before = new Set(this.findConflicts().map(keyOf));   // 수정 전부터 있던 충돌(있다면)은 이번 수정의 책임이 아니다
       const saved = {}; for (const k of FIELDS) saved[k] = n[k];
       const rollback = (reason) => { for (const k of FIELDS) n[k] = saved[k]; this.recompute(); return fail(reason); };
       if (data.text !== undefined) n.text = data.text;
       if (data.name !== undefined) n.name = data.name;
       this._layoutText(n);
-      // h 가 바뀌면 자식(삭제된 자식의 branch 흔적 포함)의 y 가 움직이므로, child record 가 하나라도 있으면(active/deleted 무관) 거절
-      if (n.children.length && n.h !== saved.h) return rollback('height-changed');
+      // 줄 수가 바뀌어 h 가 달라지면 하위 문장(삭제된 문장의 흔적 포함)의 y 가 함께 움직인다. 막지 않고, 움직인 뒤에 새 충돌(박스 겹침 / 가지 관통)이 생기는지 검사한다.
+      // 새 충돌이 하나라도 있으면 전부 rollback 한다 (기존 문장 / 연결 / 위치는 그대로).
       this.recompute();
-      for (const b of this.solid) {
-        if (b === n) continue;
-        if (this._boxesOverlap(n, b) || (b.samples && b.parentId !== n.id && this._branchHits(b, n))) return rollback('collision');
-      }
+      for (const c of this.findConflicts()) if (!before.has(keyOf(c))) return rollback(n.h !== saved.h && n.children.length ? 'height-changed' : 'collision');
       return this._frozenResult(n, false);
     }
 
@@ -1001,7 +1025,8 @@
     deleteNode(id) {
       const n = this.nodes.get(id);
       if (!n) return null;
-      if (this.protectedIds && this.protectedIds.has(id)) return { ok: false, reason: 'intro', removed: [] };   // 첫 문장(intro)은 구조상 보호된다
+      if (this.protectedIds && this.protectedIds.has(id)) return { ok: false, reason: 'intro', removed: [] };   // (구) 삭제 불가 id 등록 — 지금은 쓰지 않는다 (잠금: n.locked)
+      if (n.locked && !n.deleted) return { ok: false, reason: 'locked', removed: [] };   // 잠긴 문장은 삭제할 수 없다 (잠금 해제 후 삭제)
       if (this.solver === 'repair') {
         // 관리자 삭제: soft delete. SEED / active child 가 있는 node / 이미 삭제된 node 는 거절. 좌표는 건드리지 않는다(solver 없음).
         if (n.deleted) return { ok: false, reason: 'already-deleted', removed: [] };
@@ -1027,7 +1052,7 @@
       this.recompute();
       return {
         version: 1, nextId: this._nextId, nextSeq: this._nextSeq, roots: this.roots.slice(),
-        nodes: this.order.map((n) => ({ id: n.id, parentId: n.parentId, text: n.text, name: n.name, dx: n.dx, level: n.level, seq: n.seq, deleted: n.deleted })),
+        nodes: this.order.map((n) => { const o = { id: n.id, parentId: n.parentId, text: n.text, name: n.name, dx: n.dx, level: n.level, seq: n.seq, deleted: n.deleted, locked: n.locked === true }; if (n.authorType) o.authorType = n.authorType; return o; }),
       };
     }
 
@@ -1036,7 +1061,8 @@
       t._nextId = json.nextId; t._nextSeq = json.nextSeq;
       for (const d of json.nodes) {
         const n = t._newNode(d.parentId, d);
-        t.nodes.delete(n.id); n.id = d.id; n.dx = d.dx; n.level = d.level; n.seq = d.seq; n.deleted = d.deleted === true;
+        t.nodes.delete(n.id); n.id = d.id; n.dx = d.dx; n.level = d.level; n.seq = d.seq; n.deleted = d.deleted === true; n.locked = d.locked === true;
+        n.authorType = d.authorType === 'admin' || d.authorType === 'participant' ? d.authorType : undefined;
         t.nodes.set(n.id, n);
         if (d.parentId) t.nodes.get(d.parentId).children.push(n.id);
       }
@@ -1049,5 +1075,5 @@
 
   PlantTree.defaultSolver = null; // 테스트/벤치에서 기본 solver 를 바꿀 때 사용 ('legacy' | 'repair')
 
-  return { PlantTree, wrapText, fitText, makeApproxMeasure };
+  return { PlantTree, wrapText, fitText, makeApproxMeasure, splitForced, plainText, breakLines };
 });
