@@ -30,7 +30,6 @@ plant-tree-design 로컬 서버 (표준 라이브러리만 사용).
  - POST /api/save-print 는 token 없이 누구나 호출할 수 있다 (공개 관람객 '위치 찾기' 출력; TREE 는 건드리지 않는다). print:true 는 한 번에 하나만, 직전 출력 뒤 print_min_interval(3초) 안에는 429 { reason:"busy" } 로 거절한다.
  - 읽기 정책: GET /api/tree 와 /api/role 은 token 없이 공개.  GET /api/prints* (출력 기록 PNG / JSON: 참여자 문장과 이름)는 admin 전용 (viewer 401, participant 403).
      프로젝트 폴더를 정적 serving 하지만 data/ (SQLite) · exports/ · backups/ · .git/ 은 정적으로 내보내지 않는다 (404) — 읽으려면 위 API 를 거쳐야 한다.
- - GET /api/seed-descriptions : 식물(SEED) drawer 설명 { ok, descriptions: { seedId: text } } (누구나 읽기).  PUT /api/seed-descriptions/<seedId> { description } : admin 전용 (식물 하나만 덮어쓴다). SQLite 테이블 seed_descriptions — TREE 와 별개.
  - GET /api/role : (읽기 전용) 현재 요청의 역할 { ok, role: "viewer"|"participant"|"admin"|"open", authRequired }. 틀린 token 이면 401. client 가 '권한 없음' 과 '서버 장애' 를 구분하는 데 쓴다.
  - 쓰기 endpoint 가 있으므로 기본으로 127.0.0.1 에만 bind 한다.
  - 문장 잠금(locked): 잠긴 활성 문장은 삭제 / 제거할 수 없고, 새로 삭제되는 문장 아래에 활성 문장이 남아 있어도 안 된다 (모든 PUT 에 적용, 서버 검증). 수정 · 하위 문장 추가 · 재배치는 그대로 가능.
@@ -137,7 +136,7 @@ def init_db(db_path):
                      "version INTEGER NOT NULL, "
                      "updated_at TEXT NOT NULL, "
                      "data TEXT NOT NULL)")
-        conn.execute("CREATE TABLE IF NOT EXISTS seed_descriptions ("     # 식물(SEED) drawer 설명: TREE 와 별개의 metadata (seed_id 별 한 행)
+        conn.execute("CREATE TABLE IF NOT EXISTS seed_descriptions ("     # (사용 중지) 예전 식물 설명 서랍 데이터. 코드는 더 이상 읽거나 쓰지 않지만 기존 DB 데이터 보존을 위해 테이블은 그대로 둔다
                      "seed_id TEXT PRIMARY KEY, "
                      "description TEXT NOT NULL, "
                      "updated_at TEXT NOT NULL)")
@@ -150,30 +149,6 @@ def init_db(db_path):
         conn.close()
 
 
-SEED_ID_RE = re.compile(r"^seed-[a-z0-9-]{1,40}$")
-MAX_DESCRIPTION_LEN = 5000
-
-
-def get_descriptions(db_path):
-    """→ { seed_id: description } (설명이 저장된 식물만)"""
-    conn = db_connect(db_path)
-    try:
-        return {r[0]: r[1] for r in conn.execute("SELECT seed_id, description FROM seed_descriptions")}
-    finally:
-        conn.close()
-
-
-def put_description(db_path, seed_id, description):
-    """seed_id 한 개의 설명만 덮어쓴다 (다른 식물은 건드리지 않는다). plain text 로 저장하고 '' 도 허용(= 설명 없음). → updated_at"""
-    updated_at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
-    conn = db_connect(db_path)
-    try:
-        conn.execute("INSERT INTO seed_descriptions (seed_id, description, updated_at) VALUES (?, ?, ?) "
-                     "ON CONFLICT(seed_id) DO UPDATE SET description = excluded.description, updated_at = excluded.updated_at",
-                     (seed_id, description, updated_at))
-    finally:
-        conn.close()
-    return updated_at
 
 
 # ── 문장별 사진 (관리자 등록 · 수정 · 교체 · 삭제 / 읽기는 누구나) ─────────────────
@@ -940,11 +915,6 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                 return self._json(HTTPStatus.OK, {"ok": True, "role": role or "viewer", "authRequired": auth.enabled})
             if path == "/api/print-setting":      # 읽기 전용: 프린터 출력 켜짐 / 꺼짐 (누구나 읽기, 변경은 PUT + admin)
                 return self._json(HTTPStatus.OK, {"ok": True, "enabled": read_print_enabled(exports_dir)})
-            if path == "/api/seed-descriptions":      # 읽기는 누구나 (viewer / participant / admin 모두 같은 설명)
-                try:
-                    return self._json(HTTPStatus.OK, {"ok": True, "descriptions": get_descriptions(db_path)})
-                except sqlite3.Error as e:
-                    return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
             if path == "/api/sentence-photos":      # 읽기는 누구나 (token 없는 관람객 화면 포함)
                 try:
                     return self._json(HTTPStatus.OK, {"ok": True, "photos": get_photos(db_path)})
@@ -1008,26 +978,6 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
             except (ValueError, UnicodeDecodeError) as e:
                 self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "bad request: %s" % e})
                 return fail
-
-        def _put_description(self, seed_id):
-            """PUT /api/seed-descriptions/<seedId> { description } — admin 만 (participant 403 / token 없음 401)"""
-            if not self._host_ok():
-                return
-            if self._authorize(("admin",)) is None:
-                return
-            if not SEED_ID_RE.match(seed_id):
-                return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "bad seed id"})
-            payload = self._read_json_body()
-            if payload is None:
-                return
-            desc = payload.get("description") if isinstance(payload, dict) else None
-            if not isinstance(desc, str) or len(desc) > MAX_DESCRIPTION_LEN:
-                return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "description must be a string of at most %d characters" % MAX_DESCRIPTION_LEN})
-            try:
-                updated_at = put_description(db_path, seed_id, desc)
-            except sqlite3.Error as e:
-                return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "db error: %s" % e})
-            return self._json(HTTPStatus.OK, {"ok": True, "seedId": seed_id, "updatedAt": updated_at})
 
         def _put_photo(self, node_id):
             """PUT /api/sentence-photos/<nodeId> { caption?, imageBase64?, mime? } — admin 만. 사진 등록 · 교체 · 설명 수정."""
@@ -1096,8 +1046,6 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                     return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "save failed: %s" % e})
                 log("print setting: %s" % ("enabled" if payload["enabled"] else "disabled"))
                 return self._json(HTTPStatus.OK, {"ok": True, "enabled": payload["enabled"]})
-            if route.startswith("/api/seed-descriptions/"):
-                return self._put_description(unquote(route[len("/api/seed-descriptions/"):]))
             if route != "/api/tree":
                 return self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
             if not self._host_ok():

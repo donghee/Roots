@@ -958,10 +958,15 @@
       return Object.assign(report, { node });
     }
 
-    editNode(id, data) {
+    /** opts.reflow: 고정 수정이 충돌로 실패하면 repair 솔버로 영향받는 문장(수정한 문장 포함)만 최소 이동해 다시 시도한다. 그래도 안 되면 전부 rollback. */
+    editNode(id, data, opts) {
       const n = this.nodes.get(id);
       if (!n) throw new Error('unknown node ' + id);
-      if (this.solver === 'repair') return this._editFrozen(n, data);
+      if (this.solver === 'repair') {
+        const r = this._editFrozen(n, data);
+        if (!r.editConflict || !(opts && opts.reflow) || (r.reason !== 'collision' && r.reason !== 'height-changed')) return r;
+        return this._editReflow(n, data, r.reason);
+      }
       this.recompute();
       const ctx = { base: this._snapshot(), baseB: this.bounds() };
       if (data.text !== undefined) n.text = data.text;
@@ -1014,6 +1019,34 @@
       this.recompute();
       for (const c of this.findConflicts()) if (!before.has(keyOf(c))) return rollback(n.h !== saved.h && n.children.length ? 'height-changed' : 'collision');
       return this._frozenResult(n, false);
+    }
+
+    /**
+     * 수정 reflow: 새 text 를 적용한 상태에서 충돌에 걸린 문장(수정한 문장 · 이웃 · 하위)만 2D displacement repair 로 최소 이동한다 (새 node 없는 solve).
+     * SEED 는 움직이지 않고 같은 TREE 안에서만 움직인다. 실패(시간 초과 포함)하면 text 와 좌표 전부 rollback.
+     */
+    _editReflow(n, data, frozenReason) {
+      const FIELDS = ['text', 'name', 'lines', 'w', 'h', 'fontWeight', 'top'];
+      this.recompute();
+      const S0 = this._snapshot(), baseB = this.bounds(), branchSum0 = this._branchSum(), homeRoot = this.rootOf(n.id);
+      const saved = {}; for (const k of FIELDS) saved[k] = n[k];
+      if (data.text !== undefined) n.text = data.text;
+      if (data.name !== undefined) n.name = data.name;
+      this._layoutText(n);
+      this.recompute();
+      const budget = this.cfg.INSERTION_TIME_BUDGET_MS;
+      this._deadline = budget > 0 ? (typeof performance !== 'undefined' ? performance.now() : Date.now()) + budget : 0;
+      let res;
+      try { res = Repair.solve(this, { node: null, parent: null, S0, baseB, branchSum0, homeRoot }); } finally { this._deadline = 0; }
+      if (!res.ok) {
+        for (const k of FIELDS) n[k] = saved[k];
+        this.recompute();
+        return Object.assign(this._frozenResult(n, true), { reason: res.timedOut ? 'time-budget' : 'reflow-failed', frozenReason });
+      }
+      this.recompute();
+      const movedIds = [];
+      for (const [id, [bx, by]] of S0) { const m = this.nodes.get(id); if (m && id !== n.id && Math.hypot(m.x - bx, m.y - by) > 0.5) movedIds.push(id); }
+      return Object.assign(this._frozenResult(n, false), { strategy: 'edit:reflow:' + res.stage, stage: res.stage, reflowed: true, moved: movedIds.length, movedIds });
     }
 
     _frozenResult(n, conflict) {

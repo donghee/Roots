@@ -86,13 +86,20 @@
     },
 
     // ── 시각 표현 (렌더링 전용: 노드 좌표 / 충돌 / solver 에는 영향 없음) ──
-    BRANCH_STROKE_WIDTH: 0.6,   // branch / trunk 선 굵기(px). 이전 1.6 → 1 → 0.8 → 0.4 → 0.6
+    BRANCH_STROKE_WIDTH: 1.2,   // branch / trunk 선 굵기(px). 이전 1.6 → 1 → 0.8 → 0.4 → 0.6 → 1.6 → 1.2
+    // 가지(문장 연결선)를 곧은 S 곡선 대신 자연스럽게 구불구불하게 그린다 (렌더 전용 — 좌표 / 충돌 판정은 원래 곡선 기준이라 영향 없음. 끝점은 항상 문장에 붙어 있다).
+    // 가지마다 id 해시로 모양이 정해져 새로고침해도 같다. ENABLED: false 면 예전의 매끈한 곡선.
+    BRANCH_WIGGLE: Object.freeze({
+      ENABLED: true,
+      AMP_PX: 7,          // 좌우로 흔들리는 최대 폭(px). 클수록 더 구불구불 (너무 크면 이웃 문장 글자에 닿을 수 있다)
+      WAVELEN_PX: 70,     // 물결 한 번의 길이(px). 작을수록 물결이 잦다
+      STEP_PX: 8,         // 곡선을 나누는 간격(px). 작을수록 부드럽다
+    }),
     GROUND_STROKE_WIDTH: 1,     // 가로 기준선 굵기(px). 이전 1
     SEED_ICON_SIZE: 72,         // 씨앗 아이콘 높이(px) — 실제 render size (SVG 내부 여백이 있어 그림은 더 작게 보인다). 이전 36
     SEED_ICON_GAP: 36,          // 가로 기준선과 아이콘 꼭대기 사이 간격(px)
     TRUNK_ABOVE_GROUND: 16,     // 가로선과 그 위 SEED 문장 box 바닥(y=0) 사이 간격(px). 아이콘은 가로선 아래, 문장은 가로선 위. 이전 24
 
-    SEED_DRAWER_WIDTH: 380,     // 오른쪽 SEED 정보 drawer 폭(px). overlay 이므로 TREE canvas/scroll 에 영향 없음
     DRAG_PAN_THRESHOLD: 4,      // 이 거리(px) 이상 움직이면 클릭이 아니라 드래그 이동으로 본다
     ANIMATION_DURATION: 1500,   // addChild 성장 애니메이션(ms). 0 이면 즉시 반영. 렌더링 전용 (S0→S1 보간만 하고 solver/좌표는 건드리지 않음)
 
@@ -156,25 +163,37 @@
     },
     PRINTER_IMAGE_WIDTH_PX: null,   // null = 프린터에도 archive PNG 를 그대로 보낸다. 숫자(px)를 주면 그 폭으로 따로 렌더링한 raster 를 프린터로 보낸다 (archive 는 그대로)
     // ── 씨앗 그림 / 공중 씨앗 (participant 화면). 값은 모두 시작점 — 화면을 보며 조정한다 ──
-    SEED_HOVER_SCALE: 1.3,             // 모든 씨앗(가로선 아래 + 공중) hover 시 크기 (색 / opacity 변화 없음). drawer 는 click 으로만 열린다
-    SEED_HOVER_TRANSITION_MS: 180,
     FLOATING_SEED_ART: 'stone',        // 공중 씨앗 일러스트: 'stone' = assets/stone/stone1·2.svg / 'plant' = 기존 식물 씨앗 라인드로잉 (복원용)
     FLOATING_STONES: Object.freeze([   // crop = [x, y, w, h] (SVG viewBox 좌표, 돌 영역 + 여백 6). full = 원본 viewBox 크기. SVG 파일 자체는 수정하지 않는다
       Object.freeze({ href: 'assets/stone/stone1.svg', crop: Object.freeze([598, 1074, 482, 234]), full: Object.freeze([1683.78, 2381.1]) }),
       Object.freeze({ href: 'assets/stone/stone2.svg', crop: Object.freeze([609, 1065, 387, 308]), full: Object.freeze([1683.78, 2381.1]) }),
+      Object.freeze({ href: 'assets/stone/stone3.svg', crop: Object.freeze([651, 1042, 383, 296]), full: Object.freeze([1683.78, 2381.1]) }),
+      Object.freeze({ href: 'assets/stone/stone4.svg', crop: Object.freeze([707, 1019, 271, 342]), full: Object.freeze([1683.78, 2381.1]) }),
+      Object.freeze({ href: 'assets/stone/stone5.svg', crop: Object.freeze([698, 1018, 289, 344]), full: Object.freeze([1683.78, 2381.1]) }),
     ]),
     GROUND_AT_TOP: true,                // true = 기준 가로선이 화면 맨 위(y=0)에 오고 그 위쪽(SEED 아이콘 영역)은 화면 밖. false = 이전 화면(가로선 위쪽 영역 표시). 좌표 / 데이터 / layout 은 그대로이고 표시 offset 만 바뀐다
     LOCK_BASELINE_VERTICAL_DRAG: true,  // true = 마우스 드래그로 화면을 움직일 때 세로는 고정(기준선이 위아래로 안 움직임), 좌우만 이동. false = 이전 동작(상하 이동도 허용). 휠 / 스크롤바 세로 스크롤은 그대로
     ENABLE_FLOATING_SEEDS: true,       // 공중 씨앗 (씨앗 라인드로잉 SVG 가 있는 SEED 만 나온다. Layout Lab 에는 표시하지 않는다)
-    FLOATING_SEED_CHUNK_WIDTH: 750,    // world x 를 이 폭의 chunk 로 나눈다 (종류마다 chunk 당 후보 1개 → 화면 폭 ≈ 2 chunk). 보이는 chunk + buffer 만 계산한다
-    FLOATING_SEED_BUFFER_PX: 600,      // 화면 밖 이만큼까지 chunk 를 미리 만든다
-    FLOATING_SEED_PER_KIND: 2,         // 현재 보이는 범위에서 식물마다 보여 줄 씨앗 수 (chunk 마다가 아니다). 5종 × 2 = 10개
-    // 공중 씨앗 크기 = SEED_ICON_SIZE (가로선 아래 씨앗과 같은 render 높이, 폭은 식물별 원본 비율) — 별도 크기 설정 없음
+    // 돌 씨앗 배치 (월드 좌표, 문장 구조가 바뀔 때만 계산 — src/floating-seeds.js)
+    FLOATING_SEED_LAYOUT_VERSION: 4,   // 돌 배치 규칙 / 크기 / 범위를 바꿨을 때 올린다 (브라우저에 기억된 이전 배치를 버리고 새로 놓는다)
+    FLOATING_SEED_SIZE: 96,            // 돌 씨앗 높이(px). 폭은 돌 그림 원본 비율. (가로선 아래 SEED 아이콘은 SEED_ICON_SIZE 그대로)
+    FLOATING_SEED_BOTTOM_PAD: 0,       // 가장 아래 문장 바닥에서 이만큼 아래까지만 놓는다 (0 = 문장 바닥선이 한계). 더 줄이려면 음수, 늘리려면 양수
     FLOATING_SEED_MIN_ROTATION: -35, FLOATING_SEED_MAX_ROTATION: 35,        // 도
-    FLOATING_SEED_MIN_Y: 140, FLOATING_SEED_MAX_Y: 700,                    // 가로선 위(data y) 배치 범위 — canvas 높이와 무관해야 위치가 안 변한다
-    FLOATING_SEED_OBSTACLE_MARGIN: 0,  // 새 문장이 공중 씨앗 bbox 를 피할 때의 추가 여백(px). solver 의 BOX_CLEARANCE(8px)가 그 위에 더해져 실제 간격은 약 8px
-    FLOATING_SEED_CLEARANCE: 4,        // 문장 text box 와 유지할 최소 간격(px). 가지와는 겹쳐도 된다 (씨앗은 가지 사이에 떠 있다)
-    FLOATING_SEED_MAX_PLACEMENT_ATTEMPTS: 30,   // 겹치면 다른 후보를 이 횟수까지 시도, 계속 실패하면 그 씨앗은 생략
+    FLOATING_SEED_PER_SENTENCE: 0.5,  // 돌 개수 = 문장 수 × 이 값 (아래 MIN / MAX 로 제한)
+    FLOATING_SEED_MIN_COUNT: 18, FLOATING_SEED_MAX_COUNT: 120,
+    FLOATING_SEED_MIN_Y: 140,          // 기준선에서 이 아래로만 놓는다 (SEED 아이콘 영역 제외)
+    FLOATING_SEED_CLEARANCE: 8,        // 문장 text box 와 유지할 최소 간격(px). 연결선은 장애물이 아니라 점수만 깎는다
+    FLOATING_SEED_STONE_GAP: 24,       // 돌끼리 최소 간격(px)
+    FLOATING_SEED_GRID: 48,            // 후보 위치 격자 간격(px)
+    FLOATING_SEED_REGION_PAD: 120,     // 문장 분포 범위 바깥으로 허용하는 여백(px)
+    FLOATING_SEED_DENSITY_RADIUS: 320, // 이 반경 안의 문장 수로 '문장이 모인 곳' 을 판단
+    FLOATING_SEED_MIN_NEIGHBORS: 2,    // 반경 안에 문장이 이보다 적으면 외딴 곳으로 보고 제외
+    FLOATING_SEED_MAX_GAP: 170,        // 가장 가까운 문장 박스와의 거리가 이보다 멀면 외딴 곳 (px)
+    FLOATING_SEED_SPREAD_DIST: 450,    // 다른 돌과 이 거리 이상이면 '충분히 흩어짐' (px)
+    FLOATING_SEED_WEIGHTS: Object.freeze({ SPREAD: 1, DENSITY: 0.6, BRANCH: 0.9, JITTER: 0.25 }),
+    FLOATING_SEED_INNER_RATIO: 0.6,    // 돌 중 이 비율은 문장 사이(안쪽)에 우선 배치한다 — 연결선과 겹쳐도 된다. 0 = 모두 바깥 위주, 1 = 모두 안쪽
+    FLOATING_SEED_ENCLOSE_REACH: 330,  // 좌우 이 거리 안에 문장이 있으면 '문장 사이' 로 본다 (양쪽 모두 있을수록 안쪽)
+    FLOATING_SEED_WEIGHTS_INNER: Object.freeze({ SPREAD: 0.2, DENSITY: 0.8, NEAR: 0.5, ENCLOSE: 2.5, BRANCH: 0, JITTER: 0.25 }),   // 안쪽 돌의 점수 가중치 (NEAR = 가까운 문장과의 근접, ENCLOSE = 좌우 양쪽에 문장이 있음)   // 점수 = SPREAD·거리 + DENSITY·밀도 − BRANCH·가려지는 연결선 + JITTER·불규칙
     PARTICIPANT_TEXT_MAX: 120,      // participant 가 새로 쓰는 문장의 최대 글자 수 (server.py MAX_PARTICIPANT_SENTENCE_LEN 과 같은 값). admin 은 제한 없음
     ARCHIVE_IMAGE_WIDTH_PX: 945,   // archive PNG 폭 (80mm ≈ 300dpi). 실제 프린터 DPI / printable width 가 아니다.
 

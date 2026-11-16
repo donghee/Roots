@@ -1,12 +1,12 @@
 /*
- * 공중 씨앗 (floating seeds): TREE 빈 공간에 떠 있는 씨앗 라인드로잉. 각 씨앗은 기존 SEED 하나(seedId)를 가리키는 시각 / 클릭 요소일 뿐이다
- * (새 root / TREE node 아님 — TREE JSON · DB · localStorage · solver 와 무관, 저장하지 않는다).
- *  - world 좌표(data x, data y(위쪽 +))를 쓴다. x 를 chunk(폭 CHUNK_WIDTH) 로 나눠 보이는 chunk + buffer 의 후보만 만들고, 그중 식물마다 정확히 PER_KIND 개만 보여 준다.
- *  - 위치 / 크기 / 회전 / 어느 SEED 인지는 (chunk, slot) 의 deterministic random 으로만 정해진다 → 다시 그려도, 새로고침해도 같다.
- *  - 씨앗은 문장 text box 와만 겹치지 않는다 (가지와는 겹쳐도 된다). 겹치는 후보는 버리고 다음 후보를 시도, 모두 실패하면 그 씨앗은 생략한다 (TREE 는 절대 밀리지 않는다).
- *    첫 후보는 (chunk, 종류) 만으로 정해지므로 TREE 가 자라도, 새 문장 box 와 직접 겹치는 씨앗만 다른 후보로 옮겨 간다.
- *  - 크기 = SEED_ICON_SIZE (가로선 아래 씨앗과 같음). 높이(y)는 종류마다 다른 띠를 써서 위 / 중간 / 아래에 고르게 흩어진다.
- * 이 파일은 순수 계산만 한다 (DOM 없음). 그리는 쪽은 src/app.js.
+ * 돌 씨앗 (floating seeds) 배치: 월드(data) 좌표에서 "어디에 놓을지"만 계산하는 순수 함수 (DOM 없음). 그리는 쪽은 src/app.js.
+ *  - 좌표계: 문장 / 연결선과 같은 data 좌표 (x = 가운데, y = 문장 윗변, 아래쪽이 +). 화면 이동 / 확대·축소 / 창 크기와 무관하다 — 문장 구조가 바뀔 때만 다시 계산한다.
+ *  - 위치 기준: 실제 문장 박스(rects) 와 연결선 샘플(points) 의 분포. 문장이 모여 있는 빈 공간 우선, 문장과 너무 먼 외딴 곳은 제외.
+ *      hard: 문장 박스와 안 겹침 · 돌끼리 안 겹침 · 주변에 문장이 충분히 있음(고립 금지)
+ *      soft: 다른 돌에서 멀수록(전체에 고르게 흩어짐) · 문장 밀도가 높을수록 · 연결선을 덜 가릴수록 · (id 해시) 약간의 불규칙
+ *      돌 일부(INNER_RATIO)는 '문장 사이' 선호: 밀도 / 문장과의 근접을 크게, 연결선 겹침은 감점하지 않는다 → 문장 사이에도 놓이고 나머지는 바깥으로 퍼진다
+ *  - 안정성: 같은 입력 → 같은 결과 (난수 없음, id / 격자 hash 만 사용). 이전 배치(prev)가 있으면 아직 유효한 돌은 그대로 두고,
+ *    문장과 겹치거나 고립된 돌만 옮기며, 개수가 모자라면 새 돌만 추가한다. 문장 / 연결선은 절대 움직이지 않는다.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -14,48 +14,11 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  /** 정수 3개 → 32bit hash (결정적) */
-  function hash32(a, b, c) {
+  /** 정수 3개 → [0, 1) (결정적) */
+  function hash01(a, b, c) {
     let h = 2166136261 ^ (a | 0);
     for (const v of [b | 0, c | 0, 0x9e3779b9]) { h = Math.imul(h ^ v, 16777619); h ^= h >>> 15; h = Math.imul(h, 2246822507); h ^= h >>> 13; }
-    return h >>> 0;
-  }
-  function mulberry32(seed) {
-    let a = seed >>> 0;
-    return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  }
-
-  /** world x 범위 [minX, maxX] 를 덮는 chunk index 들 (buffer 포함) */
-  function visibleChunks(minX, maxX, cfg) {
-    const W = cfg.FLOATING_SEED_CHUNK_WIDTH, b = cfg.FLOATING_SEED_BUFFER_PX, out = [];
-    for (let c = Math.floor((minX - b) / W); c <= Math.floor((maxX + b) / W); c++) out.push(c);
-    return out;
-  }
-
-  /**
-   * chunk 하나의 씨앗 후보 (TREE 와 무관, 전부 deterministic): 씨앗 종류(seedId)마다 chunk 당 후보 1개.
-   * 종류마다 chunk 안의 다른 띠를 쓰고(순서는 chunk 마다 deterministic 하게 섞임) 겹치면 chunk 전체에서 다음 후보를 시도한다.
-   * 화면에 몇 개가 보일지는 chunk 가 아니라 아래 pickNearest 가 정한다 (식물마다 정확히 N개).
-   * 각 slot = { key, seedId, size, rot, candidates:[{x,y}…] }
-   */
-  function slotsOf(chunk, cfg, seedIds) {
-    const W = cfg.FLOATING_SEED_CHUNK_WIDTH, K = seedIds.length;
-    const order = seedIds.map((id, ki) => ki).sort((a, b) => hash32(chunk, a, 13) - hash32(chunk, b, 13) || a - b), band = new Map(order.map((ki, rank) => [ki, rank]));
-    const yorder = seedIds.map((id, ki) => ki).sort((a, b) => hash32(chunk, a, 17) - hash32(chunk, b, 17) || a - b), ybands = new Map(yorder.map((ki, rank) => [ki, rank]));
-    return seedIds.map((seedId, ki) => {
-      const r = mulberry32(hash32(chunk, ki, 7)), lerp = (a, b) => a + (b - a) * r();
-      const size = cfg.SEED_ICON_SIZE, rot = lerp(cfg.FLOATING_SEED_MIN_ROTATION, cfg.FLOATING_SEED_MAX_ROTATION), y0 = cfg.FLOATING_SEED_MIN_Y, yH = cfg.FLOATING_SEED_MAX_Y - y0;
-      const candidates = [{ x: chunk * W + ((band.get(ki) + 0.15 + 0.7 * r()) / K) * W, y: y0 + ((ybands.get(ki) + 0.1 + 0.8 * r()) / K) * yH }];   // 첫 후보: x 띠와 y 띠를 서로 다르게 섞어 위쪽으로 쏠리지 않는다
-      for (let k = 1; k < cfg.FLOATING_SEED_MAX_PLACEMENT_ATTEMPTS; k++) candidates.push({ x: chunk * W + r() * W, y: lerp(y0, y0 + yH) });   // 후보 개수는 항상 같다 (호출 순서 고정)
-      return { key: chunk + ':' + ki, seedId, size, rot, candidates };
-    });
-  }
-
-  /** TREE 의 장애물: 문장 text box 만 (intro 포함, 크기 0 인 SEED root / 삭제된 문장 제외). 가지는 장애물이 아니다 — 씨앗은 가지 사이에 떠 있어도 된다. order = tree.order (node: x(가운데), y(바닥), w, h, deleted) */
-  function buildObstacles(order) {
-    const rects = [];
-    for (const n of order) if (!n.deleted && n.w > 0 && n.h > 0) rects.push([n.x - n.w / 2, n.y, n.x + n.w / 2, n.y + n.h]);
-    return { rects };
+    return (h >>> 0) / 4294967296;
   }
 
   /** 회전한 씨앗(w x h, rot 도) 의 axis-aligned 반폭 / 반높이 */
@@ -64,39 +27,114 @@
     return [(w * c + h * s) / 2, (w * s + h * c) / 2];
   }
 
-  /** 씨앗(중심 x, y, 크기 w x h, 회전 rot) 이 문장 text box 와 겹치는가 (clearance 만큼 여유) */
-  function collides(x, y, w, h, obstacles, clearance, rot) {
-    const [hx, hy] = halfExtents(w, h, rot), x0 = x - hx - clearance, x1 = x + hx + clearance, y0 = y - hy - clearance, y1 = y + hy + clearance;
-    for (const b of obstacles.rects) if (b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0) return true;
-    return false;
-  }
-
-  /**
-   * chunk 의 씨앗을 확정한다: 종류마다 후보를 순서대로 시도해 처음으로 TREE 를 피하는 위치에 놓고, 전부 겹치면 그 종류는 이 chunk 에서 생략.
-   * @param aspectOf (seedId) → 가로/세로 비율     @param bounds { minX, maxX } (선택) 이 world x 범위 안에만 놓는다
-   * @returns [{ key, seedId, x, y, w, h, rot }]  (x, y = 씨앗 중심, data 좌표)
-   */
-  function placeChunk(chunk, cfg, seedIds, aspectOf, obstacles, bounds) {
-    const placed = [];
-    for (const s of slotsOf(chunk, cfg, seedIds)) {
-      const h = s.size, w = s.size * (aspectOf(s.seedId) || 1);
-      const c = s.candidates.find((p) => (!bounds || (p.x - w / 2 >= bounds.minX && p.x + w / 2 <= bounds.maxX)) && !collides(p.x, p.y, w, h, obstacles, cfg.FLOATING_SEED_CLEARANCE, s.rot)
-        && !placed.some((o) => Math.hypot(o.x - p.x, o.y - p.y) < (Math.hypot(w, h) + Math.hypot(o.w, o.h)) / 2));   // 서로도 겹치지 않게
-      if (c) placed.push({ key: s.key, seedId: s.seedId, x: c.x, y: c.y, w, h, rot: s.rot });
+  /** TREE 에서 배치에 필요한 것만: 살아 있는 문장 박스(rects) 와 연결선 샘플(points). 가지는 장애물이 아니다 (점수만 깎는다). node: x(가운데), y, w, h, deleted, samples */
+  function geometryOf(order) {
+    const rects = [], points = [];
+    for (const n of order) {
+      if (n.deleted || !(n.w > 0) || !(n.h > 0)) continue;
+      rects.push([n.x - n.w / 2, n.y, n.x + n.w / 2, n.y + n.h]);
+      if (n.samples) for (const p of n.samples) points.push([p.x, p.y]);
     }
-    return placed;
+    return { rects, points };
+  }
+
+  /** 문장 구조의 지문: 같으면 돌을 다시 계산하지 않는다 (선택 / 폴링 / 스크롤로는 바뀌지 않는다) */
+  function signatureOf(rects) {
+    let h = 2166136261;
+    for (const r of rects) for (const v of r) { h = Math.imul(h ^ Math.round(v * 10), 16777619); h ^= h >>> 13; }
+    return rects.length + ':' + (h >>> 0).toString(36);
+  }
+
+  /** 돌 개수: 문장 수에 비례 (전체 구조에 흩어지도록) */
+  const countFor = (nRects, cfg) => Math.max(cfg.FLOATING_SEED_MIN_COUNT, Math.min(cfg.FLOATING_SEED_MAX_COUNT, Math.round(nRects * cfg.FLOATING_SEED_PER_SENTENCE)));
+
+  /** 점 / 박스용 간단한 격자 색인 */
+  function makeGrid(cell) {
+    const map = new Map(), key = (i, j) => i + ',' + j;
+    return {
+      cell,
+      add(item, x0, y0, x1, y1) { for (let i = Math.floor(x0 / cell); i <= Math.floor(x1 / cell); i++) for (let j = Math.floor(y0 / cell); j <= Math.floor(y1 / cell); j++) { const k = key(i, j); (map.get(k) || map.set(k, []).get(k)).push(item); } },
+      query(x0, y0, x1, y1, fn) { const seen = new Set(); for (let i = Math.floor(x0 / cell); i <= Math.floor(x1 / cell); i++) for (let j = Math.floor(y0 / cell); j <= Math.floor(y1 / cell); j++) { const a = map.get(key(i, j)); if (a) for (const it of a) if (!seen.has(it)) { seen.add(it); fn(it); } } },
+    };
   }
 
   /**
-   * 지금 보이는 범위(+ buffer)의 chunk 들에서 식물마다 화면 중심 centerX 에 가까운 순으로 정확히 count 개만 고른다 (chunk 마다가 아니다).
-   * 씨앗 위치 자체는 chunk 의 deterministic 결과 그대로이고, 보이는 범위가 달라질 때 어느 것을 보여 줄지만 바뀐다.
-   * @param placedAll placeChunk 결과들을 이어 붙인 배열
+   * @param o { rects, points, prev: [{id,x,y}] | null, cfg, seedIds: [id…] (종류 순환), aspectOf(seedId) → 가로/세로 }
+   * @returns [{ id, seedId, x, y, w, h, rot }]  (x, y = 돌 중심, data 좌표)
    */
-  function pickNearest(placedAll, seedIds, centerX, count) {
-    const out = [];
-    for (const id of seedIds) out.push(...placedAll.filter((p) => p.seedId === id).sort((a, b) => Math.abs(a.x - centerX) - Math.abs(b.x - centerX) || a.x - b.x).slice(0, count));
-    return out;
-  }
+  function computeStones(o) {
+    const { rects, points, cfg, seedIds, aspectOf } = o, prev = o.prev || [];
+    if (!rects.length || !seedIds.length) return [];
+    const target = countFor(rects.length, cfg), CL = cfg.FLOATING_SEED_CLEARANCE, GAP = cfg.FLOATING_SEED_STONE_GAP;
+    const dims = (id) => { const seedId = seedIds[id % seedIds.length], h = cfg.FLOATING_SEED_SIZE, w = h * (aspectOf(seedId) || 1), rot = cfg.FLOATING_SEED_MIN_ROTATION + (cfg.FLOATING_SEED_MAX_ROTATION - cfg.FLOATING_SEED_MIN_ROTATION) * hash01(id, 5, 11), [hx, hy] = halfExtents(w, h, rot); return { seedId, w, h, rot, hx, hy }; };
 
-  return { hash32, mulberry32, visibleChunks, slotsOf, buildObstacles, collides, halfExtents, placeChunk, pickNearest };
+    const rg = makeGrid(120); rects.forEach((r) => rg.add(r, r[0], r[1], r[2], r[3]));
+    const pg = makeGrid(60); points.forEach((p) => pg.add(p, p[0], p[1], p[0], p[1]));
+    const hitsBox = (x, y, hx, hy) => { let hit = false; rg.query(x - hx - CL, y - hy - CL, x + hx + CL, y + hy + CL, (r) => { if (!hit && r[0] < x + hx + CL && r[2] > x - hx - CL && r[1] < y + hy + CL && r[3] > y - hy - CL) hit = true; }); return hit; };
+    /** 주변 문장 수(density) 와 가장 가까운 문장 박스까지의 거리 */
+    const surroundings = (x, y) => {
+      const R = cfg.FLOATING_SEED_DENSITY_RADIUS; let n = 0, gap = Infinity;
+      let left = Infinity, right = Infinity;   // 같은 높이대(±E)에서 좌 / 우로 가장 가까운 문장까지의 거리 — 문장 '사이'(양쪽에 문장이 있는 곳) 판단
+      const E = cfg.FLOATING_SEED_ENCLOSE_REACH;
+      rg.query(x - E, y - E, x + E, y + E, (r) => {
+        if (r[1] - E > y || r[3] + E < y) return;
+        if (r[2] <= x) left = Math.min(left, x - r[2]); else if (r[0] >= x) right = Math.min(right, r[0] - x);
+      });
+      rg.query(x - R, y - R, x + R, y + R, (r) => {
+        const dx = Math.max(r[0] - x, 0, x - r[2]), dy = Math.max(r[1] - y, 0, y - r[3]), d = Math.hypot(dx, dy);
+        if (d < gap) gap = d;
+        if (Math.hypot((r[0] + r[2]) / 2 - x, (r[1] + r[3]) / 2 - y) <= R) n++;
+      });
+      return { n, gap, enclosed: (left <= E ? 0.5 : 0) + (right <= E ? 0.5 : 0) };
+    };
+    const isolated = (s, slack) => s.n < cfg.FLOATING_SEED_MIN_NEIGHBORS || s.gap > cfg.FLOATING_SEED_MAX_GAP * slack;
+    const overlapsStone = (a, b) => Math.abs(a.x - b.x) < a.hx + b.hx + GAP && Math.abs(a.y - b.y) < a.hy + b.hy + GAP;
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const r of rects) { minX = Math.min(minX, r[0]); maxX = Math.max(maxX, r[2]); minY = Math.min(minY, r[1]); maxY = Math.max(maxY, r[3]); }
+    const yLimit = maxY + cfg.FLOATING_SEED_BOTTOM_PAD;   // 가장 아래 문장 바닥 + 이 여백보다 아래에는 놓지 않는다 (이전 배치도 이 범위를 벗어나면 다시 놓는다)
+
+    // 1) 이전 돌 중 아직 유효한 것은 그대로 둔다 (문장과 겹치거나 고립됐거나 다른 돌과 겹치면 버린다)
+    const kept = [];
+    for (const p of prev.slice().sort((a, b) => a.id - b.id)) {
+      if (kept.length >= target || kept.some((k) => k.id === p.id)) continue;
+      const d = dims(p.id), s = Object.assign({ id: p.id, x: p.x, y: p.y }, d);
+      if (s.y > yLimit || hitsBox(s.x, s.y, d.hx, d.hy) || isolated(surroundings(s.x, s.y), 1.5) || kept.some((k) => overlapsStone(s, k))) continue;   // 유지 판정은 고립 기준을 조금 느슨하게 (깜빡이지 않게)
+      kept.push(s);
+    }
+    if (kept.length >= target) return kept.map(finish);
+
+    // 2) 후보 격자: 문장 분포 범위 안, 고립되지 않은 곳만 (돌 크기와 무관한 값은 미리 계산)
+    const step = cfg.FLOATING_SEED_GRID, pad = cfg.FLOATING_SEED_REGION_PAD, y0 = Math.max(cfg.FLOATING_SEED_MIN_Y, minY), cands = [], rr = cfg.FLOATING_SEED_SIZE * 0.75;
+    for (let gx = Math.floor((minX - pad) / step); gx <= Math.ceil((maxX + pad) / step); gx++) for (let gy = Math.floor(y0 / step); gy <= Math.ceil(yLimit / step); gy++) {
+      const x = (gx + 0.5 + (hash01(gx, gy, 1) - 0.5) * 0.8) * step, y = (gy + 0.5 + (hash01(gx, gy, 2) - 0.5) * 0.8) * step;
+      if (y < y0 || y > yLimit) continue;
+      const s = surroundings(x, y); if (isolated(s, 1)) continue;
+      let hits = 0; pg.query(x - rr, y - rr, x + rr, y + rr, (p) => { if (Math.abs(p[0] - x) < rr && Math.abs(p[1] - y) < rr) hits++; });
+      cands.push({ x, y, enclosed: s.enclosed, near: 1 - Math.min(s.gap, cfg.FLOATING_SEED_MAX_GAP) / cfg.FLOATING_SEED_MAX_GAP, density: Math.min(s.n, 8) / 8, branch: Math.min(hits, 12) / 12, jit: hash01(gx, gy, 3) });
+    }
+
+    // 3) 모자란 만큼 새 돌: 빈 id 부터, 점수가 가장 높은 후보를 하나씩 (다른 돌에서 멀수록 고르게 퍼진다)
+    const SP = cfg.FLOATING_SEED_SPREAD_DIST, isInner = (id) => hash01(id, 9, 21) < cfg.FLOATING_SEED_INNER_RATIO;   // 일부 돌은 '문장 사이' 선호 (연결선과 겹쳐도 된다), 나머지는 바깥으로 고르게
+    const used = new Set(kept.map((k) => k.id)); let nextId = 0;
+    while (kept.length < target) {
+      while (used.has(nextId)) nextId++;
+      const d = dims(nextId), W = isInner(nextId) ? cfg.FLOATING_SEED_WEIGHTS_INNER : cfg.FLOATING_SEED_WEIGHTS; let best = null, bestScore = -Infinity;
+      for (const c of cands) {
+        const s = Object.assign({ id: nextId, x: c.x, y: c.y }, d);
+        if (hitsBox(c.x, c.y, d.hx, d.hy)) continue;
+        let dm = SP, bad = false;
+        for (const k of kept) { if (overlapsStone(s, k)) { bad = true; break; } const dd = Math.hypot(k.x - c.x, k.y - c.y); if (dd < dm) dm = dd; }
+        if (bad) continue;
+        const score = W.SPREAD * (dm / SP) + W.DENSITY * c.density + (W.NEAR || 0) * c.near + (W.ENCLOSE || 0) * c.enclosed - W.BRANCH * c.branch + W.JITTER * c.jit;
+        if (score > bestScore || (score === bestScore && best && (c.y < best.y || (c.y === best.y && c.x < best.x)))) { best = s; bestScore = score; }
+      }
+      if (!best) break;   // 더 놓을 빈 공간이 없다 (돌 수가 줄어도 문장은 그대로)
+      kept.push(best); used.add(nextId);
+    }
+    return kept.sort((a, b) => a.id - b.id).map(finish);
+  }
+  const finish = (s) => ({ id: s.id, seedId: s.seedId, x: s.x, y: s.y, w: s.w, h: s.h, rot: s.rot });
+
+  return { hash01, halfExtents, geometryOf, signatureOf, countFor, computeStones };
 });

@@ -7,8 +7,6 @@
 <link rel="stylesheet" href="src/fonts.css">
 <link rel="stylesheet" href="src/popup.css">
 <style>
-  /* 식물 drawer 제목 전용 폰트 — 로컬 TTF (CDN 없음). 문장 node / admin 폰트와 무관 */
-  @font-face { font-family: 'GabiaCheongyeon'; src: url('./assets/fonts/GabiaCheongyeon.ttf') format('truetype'); font-weight: normal; font-style: normal; font-display: swap; }
   :root {
     --bg: #fbfaf6; --ink: #1d1d1b; --muted: #77746b; --line: #1d1d1b;
     --box: #ffffff; --seed: #d6402b; --search-hit: #e60000; --target: #2a6fdb; --moved: #f08a00; --new: #2f9e5b;
@@ -61,11 +59,9 @@
   @media (prefers-reduced-motion: reduce) { #server-status { text-align: center; } #server-status .server-status-text { animation: none; transform: none; } }   /* 정적 표시 (가운데) */
   #server-status[hidden] { display: none; }
   #stage { --zoom-right: 49px; }   /* zoom 컨트롤의 오른쪽 기준 */
-  #stage.drawer-open { --zoom-right: calc(var(--drawer-w, 380px) + 49px); }   /* drawer 가 zoom 컨트롤을 가리지 않도록 이 값만 바뀐다 (layout 무영향) */
   /* 문장 검색창(#search): 오른쪽 상단 고정 (position: fixed = 브라우저 기준, TREE scroll / pan / 배율과 무관). 얇은 사각 테두리 + 돋보기, 그림자 / 장식 없음.
-     배경은 캔버스색 한 겹 — 뒤의 문장 / 연결선이 입력창 안으로 비치지 않게 한다. 설명 drawer 가 열리면 drawer 왼쪽으로 비킨다 */
+     배경은 캔버스색 한 겹 — 뒤의 문장 / 연결선이 입력창 안으로 비치지 않게 한다. */
   #stage { --search-right: 28px; }
-  #stage.drawer-open { --search-right: calc(var(--drawer-w, 380px) + 28px); }
   #search { position: fixed; top: 20px; right: var(--search-right); z-index: 2; width: 200px; height: 30px; display: flex; align-items: center; background: var(--canvas-bg); border: 1px solid var(--ui-ink); color: var(--ui-ink); }
   #search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: inherit; font: 400 13px/1 var(--font); padding: 0 4px 0 9px; border-radius: 0; -webkit-appearance: none; appearance: none; }
   #search input::placeholder { color: var(--muted); opacity: 1; }
@@ -84,41 +80,11 @@
   #zoom-in  { top: 13.94%; height: 35.46%; border-radius: 999px 999px 0 0; }   /* 캡슐 위쪽 반 (y 18.18 → 64.41 / 130.379) */
   #zoom-out { top: 49.40%; height: 35.46%; border-radius: 0 0 999px 999px; }   /* 아래쪽 반 (64.41 → 110.64) */
   #zoom-control button:disabled { cursor: default; }
-                font: 400 12px/1.5 var(--font); color: var(--ui-ink); font-variant-numeric: tabular-nums; }   /* 배경 / 테두리 / 그림자 / opacity 없음, 글자색 = 현재 기본 텍스트색 */
-  /* 오른쪽 정보 drawer: 오른쪽에 고정, viewport 높이 전체, 내용이 길면 내부 스크롤. 흰 배경 + 얇은 경계선, 그림자 없음 */
-  #seed-drawer { position: absolute; top: 0; right: 0; bottom: 0; width: var(--drawer-w, 380px); max-width: 100%; z-index: 3; display: flex; flex-direction: column;
-                 background: #fff; color: #000; border-left: 1px solid var(--panel-line); }
-  #seed-drawer[hidden] { display: none; }
-  #seed-drawer header { flex: none; display: flex; align-items: center; justify-content: flex-end; padding: 22px 24px 14px; }
-  #seed-drawer-info { display: grid; grid-template-columns: 35% minmax(0, 1fr); column-gap: 14px; align-items: start; margin-top: 16px; }   /* 사진 아래 2단 (왼쪽 이름 35% / 오른쪽 정보 나머지) — 정보가 길어 줄바꿈돼도 이름 아래로 내려가지 않는다. 좁은 화면은 아래 media 에서 1단 */
-  #seed-drawer-title { margin: 0; white-space: pre-line; font: 400 20px/1.3 'GabiaCheongyeon', sans-serif; letter-spacing: .02em; }   /* GabiaCheongyeon (위 @font-face). "갯오동나무\n(가칭)" 두 줄 */
-  #seed-drawer-facts { font: 13px/1.6 var(--font); margin-bottom: 4px; }   /* 마지막 정보 줄 ~ 본문 간격: 4(줄 아래 여백) + 4 + 18(본문 위 여백) = 26px. 정보가 없는 식물의 이름 ~ 본문 간격(18px)은 그대로 */   /* 학명 · 분류 · 생육형 …: 본문(14px)보다 1px 작게, 테마 기본 글자색 */
-  #seed-drawer-facts[hidden] { display: none; }
-  #seed-drawer-facts .info-row { margin: 0 0 4px; }
-  #seed-drawer-facts .info-sci { font-style: italic; }   /* 학명 값만 기울임 (라벨은 그대로) */
-  @media (max-width: 420px) { #seed-drawer-info { grid-template-columns: 1fr; row-gap: 6px; } }
-  #seed-drawer-close { border: 0; background: transparent; font-size: 28px; line-height: 1; padding: 0 6px; color: inherit; }
-  #seed-drawer .body { flex: 1; overflow-y: auto; padding: 0 24px 32px; }
-  #seed-drawer-image-ph { display: block; width: 100%; aspect-ratio: 4 / 3; border: 1px solid var(--panel-line); }
-  #seed-drawer-image { display: block; width: 100%; height: auto; max-height: 60vh; object-fit: contain; background: #fff; }   /* 원본 비율 유지, 전체가 보이게 */
-  #seed-drawer-image-ph { display: flex; align-items: center; justify-content: center; color: var(--muted); background: #f6f6f4; font-size: 13px; }
-  #seed-drawer-image[hidden], #seed-drawer-image-ph[hidden] { display: none; }
-  #seed-drawer-desc { margin: 18px 0 0; font: 14px/1.7 var(--font); white-space: pre-wrap; }
-  #seed-drawer-desc .fn-ref { font-size: .72em; line-height: 0; vertical-align: baseline; position: relative; top: -.45em; margin-left: 1px; }   /* 본문 각주 참조: 숫자만 작은 윗첨자 (줄 높이를 늘리지 않는다) */
-  #seed-drawer-notes { margin: 22px 0 0; padding-top: 12px; border-top: 1px solid var(--panel-line); font: 12px/1.7 var(--font); color: inherit; opacity: 1; }   /* 하단 각주 목록: 작은 글씨, 본문과 같은 색 (투명도 / 연한 톤 없음) */
-  #seed-drawer-notes p { margin: 0 0 4px; }
-  #seed-drawer-notes p.fn-meta-first { margin-top: 1.7em; }   /* 참고. / 사진. 은 각주와 같은 영역 / 같은 글씨 스타일 (번호 없음); 각주 목록과는 한 줄(= line-height 1.7em) 띄운다 */
-  #seed-drawer-notes p.fn-meta { display: grid; grid-template-columns: 3em minmax(0, 1fr); }   /* [라벨 3em][내용]: 참고. / 사진. 모두 같은 라벨 폭 → 내용 시작 x 동일. 두 번째 줄부터 라벨 칸은 비어 있다. 글씨 크기 / 줄 간격 / 색은 각주 목록과 같다 (위 규칙 상속) */
-  #seed-drawer-notes .fn-num { font-size: .8em; line-height: 0; vertical-align: baseline; position: relative; top: -.4em; margin-right: 1px; }
-  #seed-drawer-notes[hidden] { display: none; }
   #world { flex: none; margin: 0 auto auto auto; position: relative; }   /* TREE svg + 공중 씨앗 layer 를 같은 world 좌표로 겹친다 (스크롤은 #viewport) */
   #tree { display: block; }
   #floating-seeds { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }   /* 빈 영역은 drag / scroll / node 클릭을 가로채지 않는다 */
-  .floating-seed { pointer-events: auto; cursor: pointer; }
-  .floating-seed .seed-scale { transform-box: fill-box; transform-origin: center; transition: transform var(--seed-hover-ms, 180ms) ease; }   /* 공중 씨앗: 회전은 바깥 g, hover 확대는 안쪽 image (크기만 — 색 / opacity 변화 없음) */
-  .floating-seed:hover .seed-scale { transform: scale(var(--seed-hover-scale, 1.3)); }
-  .seed-icon-wrap { transform-box: fill-box; transform-origin: center; transition: transform var(--seed-hover-ms, 180ms) ease; }   /* 가로선 아래 씨앗: hover 는 크기만 (색 / opacity / glow 없음, layout 은 안 밀린다) */
-  .seed-icon-wrap:hover { transform: scale(var(--seed-hover-scale, 1.3)); }
+  .floating-seed { pointer-events: none; }   /* 돌 씨앗은 보이기만 한다: 클릭 / hover 없음, 뒤의 문장 클릭을 가리지 않는다 */
+  .seed-icon-wrap { pointer-events: none; }   /* 가로선 아래 씨앗: 클릭 / hover 반응 없음 */
   .seed-icon-wrap .icon-hit { fill: transparent; stroke: none; }
   .branch { fill: none; stroke: var(--line); stroke-width: var(--branch-w, 1); stroke-linecap: round; }   /* 굵기는 config BRANCH_STROKE_WIDTH */
   .seed-icon { fill: var(--ui-ink); stroke: none; }   /* 항상 검정(라이트 모드에서 --ui-ink = #000). hover / 선택 색 변화 없음 */
@@ -227,17 +193,6 @@
     <button type="button" id="zoom-in" aria-label="확대"></button>
     <button type="button" id="zoom-out" aria-label="축소"></button>
   </div>
-  <!-- SEED 정보 drawer: stage 위에 떠 있는 overlay (TREE canvas / 스크롤 / layout 과 무관). 내용은 src/seeds.js 데이터 -->
-  <aside id="seed-drawer" hidden data-open="false" aria-label="식물 정보">
-    <header><button type="button" id="seed-drawer-close" aria-label="닫기">×</button></header>
-    <div class="body">
-      <img id="seed-drawer-image" alt="" hidden>
-      <div id="seed-drawer-image-ph">이미지 준비 중</div>
-      <div id="seed-drawer-info"><h2 id="seed-drawer-title"></h2><div id="seed-drawer-facts" hidden></div></div>   <!-- 사진 아래 2단: 왼쪽 식물 이름 / 오른쪽 학명 · 분류 · 생육형 … (설명 맨 앞의 "라벨: 값" 줄) -->
-      <p id="seed-drawer-desc"></p>
-      <div id="seed-drawer-notes" hidden></div>
-    </div>
-  </aside>
 </div>
 
 <dialog id="selection">
@@ -263,10 +218,6 @@
 <script src="src/layout.js"></script>
 <script src="src/seeds.js"></script>
 <script src="src/seed-icon.js"></script>
-<script src="src/seed-drawer.js"></script>
-<script src="src/seed-descriptions.js"></script>
-<script src="src/footnotes.js"></script>
-<script src="src/plant-info.js"></script>
 <script src="src/viewport.js"></script>
 <script src="src/floating-seeds.js"></script>
 <script src="src/notice.js"></script>

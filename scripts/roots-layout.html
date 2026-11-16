@@ -21,14 +21,7 @@
     const measure = (s, wt) => { ctx.font = `${wt || CFG.FONT_WEIGHT} ${CFG.FONT_SIZE}px ${CFG.NODE_FONT_STACKS[CFG.NODE_FONT]}`; return ctx.measureText(s).width; };
     const cur = await (await fetch('/api/tree', { cache: 'no-store' })).json();
     const tree = Layout.PlantTree.fromJSON(cur.tree, { measure, nodeMode: 'measured' });
-    // 돌(공중 씨앗) 피하기: 화면이 실제로 쓰는 deterministic 돌 위치(src/floating-seeds.js)를 넉넉한 x 범위 전체에 고정 장애물로 건다 (돌은 TREE 와 무관하게 고정이므로 이후에도 겹치지 않는다).
-    if (CFG.FLOATING_SEED_ART === 'stone' && CFG.ENABLE_FLOATING_SEEDS) {
-      const F = window.PlantTreeFloatingSeeds, stones = CFG.FLOATING_STONES, ids = Seeds.SEEDS.map((x) => x.id), art = {};
-      Seeds.SEEDS.forEach((sd, i) => { const k = stones[i % stones.length]; art[sd.id] = k.crop[2] / k.crop[3]; });
-      const obs = [], m = CFG.FLOATING_SEED_OBSTACLE_MARGIN;
-      for (const c of F.visibleChunks(-4000, 4000, Object.assign({}, CFG, { FLOATING_SEED_BUFFER_PX: 0 }))) for (const q of F.placeChunk(c, CFG, ids, (id) => art[id], { rects: [] })) { const [hx, hy] = F.halfExtents(q.w, q.h, q.rot); obs.push({ x: q.x, y: q.y - hy - m, w: 2 * (hx + m), h: 2 * (hy + m) }); }
-      tree.setFixedObstacles(obs); window.__stoneObstacles = obs.length;
-    }
+    // 돌 씨앗은 문장 배치 이후에 문장 사이 빈 공간에 따로 놓인다 (src/floating-seeds.js) — 문장 배치는 돌을 피하지 않는다.
     const existing = new Set([...tree.nodes.values()].filter((n) => !n.deleted && n.parentId).map((n) => n.text));
     const raw = await (await fetch('../content/sentences.txt', { cache: 'no-store' })).text();
     const groups = []; for (const line of raw.replace(/\r/g, '').split('\n')) {   // 번호 붙은 줄("\t1\t문장") = 문장, 번호 없는 비어 있지 않은 줄 = SEED 제목 (\xa0 만 있는 줄은 빈 줄)

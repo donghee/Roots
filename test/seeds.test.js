@@ -3,7 +3,6 @@
 const assert = require('assert');
 const { PlantTree } = require('../src/layout.js');
 const Seeds = require('../src/seeds.js');
-const { createSeedDrawer } = require('../src/seed-drawer.js');
 
 let passed = 0;
 function test(name, fn) { try { fn(); passed++; console.log('  ok  ' + name); } catch (e) { console.log('FAIL  ' + name + '\n      ' + (e.stack || e).split('\n').slice(0, 6).join('\n      ')); process.exitCode = 1; } }
@@ -116,27 +115,6 @@ test('다른 TREE 는 repair 에서 obstacle: 못 풀면 unresolved (다른 TREE
   assert.ok(seen > 0 && seen < 200, 'unresolved 가 일부(전부는 아님)여야 한다');
 });
 
-// ── 정보 drawer (컨트롤러; DOM 은 가짜 요소) ──
-function fakeEls() {
-  const el = () => ({ textContent: '', hidden: true, dataset: {}, src: '', alt: '', handlers: {}, addEventListener(t, f) { this.handlers[t] = f; } });
-  return { root: el(), title: el(), image: el(), imagePlaceholder: el(), description: el(), close: el() };
-}
-test('L/M/N. SEED click → drawer open, 다른 SEED click → 내용 교체, close → close', () => {
-  const els = fakeEls(); const toggles = []; const d = createSeedDrawer({ seeds: Seeds.byId, els, onToggle: (o) => toggles.push(o) });
-  assert.strictEqual(d.isOpen(), false);
-  assert.ok(d.open('seed-paulownia')); assert.strictEqual(d.isOpen(), true); assert.strictEqual(els.root.hidden, false); assert.strictEqual(els.title.textContent, '뿌리 내릴 수 없는 땅의 힘'); assert.strictEqual(els.root.dataset.open, 'true');
-  assert.strictEqual(els.description.textContent, Seeds.PLACEHOLDER_DESCRIPTION); assert.strictEqual(els.image.hidden, false); assert.strictEqual(els.image.src, Seeds.byId['seed-paulownia'].image); assert.strictEqual(els.imagePlaceholder.hidden, true);   // 이미지 있음 → placeholder 숨김
-  assert.ok(d.open('seed-solidago')); assert.strictEqual(els.title.textContent, '바다도 땅도 아닌 장소에서'); assert.strictEqual(d.current(), 'seed-solidago'); assert.strictEqual(els.root.dataset.seed, 'seed-solidago'); assert.strictEqual(els.root.hidden, false);
-  els.close.handlers.click(); assert.strictEqual(d.isOpen(), false); assert.strictEqual(els.root.hidden, true); assert.strictEqual(els.root.dataset.open, 'false');
-  assert.strictEqual(d.open('없는-seed'), false); assert.strictEqual(d.isOpen(), false);
-  for (const s of Seeds.SEEDS) { d.open(s.id); assert.strictEqual(els.title.textContent, s.name.replace(' (', '\n(')); }   // 괄호 가칭만 두 줄
-});
-test('O. drawer open/close 는 TREE world 좌표와 저장 JSON 을 바꾸지 않는다', () => {
-  const t = mk('measured'); grow(t, 40, 3); const els = fakeEls(); const d = createSeedDrawer({ seeds: Seeds.byId, els });
-  const before = xy(t), json = JSON.stringify(t.toJSON());
-  for (const id of IDS) { d.open(id); assert.strictEqual(xy(t), before); } d.close();
-  assert.strictEqual(xy(t), before); assert.strictEqual(JSON.stringify(t.toJSON()), json);
-});
 test('식물 정보 데이터: 실제 이름, image 경로 연결 / description 은 placeholder, id 안정적', () => {
   assert.deepStrictEqual(IDS, ['seed-paulownia', 'seed-humulus', 'seed-ragweed', 'seed-solidago', 'seed-paspalum']);
   for (const s of Seeds.SEEDS) { assert.ok(s.image === null || /^\.\/assets\/plants\/[a-z]+\.png$/.test(s.image)); assert.strictEqual(s.description, Seeds.PLACEHOLDER_DESCRIPTION); assert.ok(Seeds.byId[s.id]); }

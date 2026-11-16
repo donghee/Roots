@@ -86,7 +86,7 @@
     phRow = r; const ph = photos[r.id] || {};
     $('#ph-ctx').textContent = r.id + ' · ' + r.text;
     const img = $('#ph-img'); if (ph.url) { img.src = ph.url; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
-    $('#ph-file').value = ''; $('#ph-caption').value = ph.caption || ''; $('#ph-remove').hidden = !(ph.url || ph.caption); phErr('');
+    $('#ph-file').value = ''; $('#ph-caption').textContent = ph.caption ? '출력 문구: ' + ph.caption : '사진을 선택하면 파일명의 좌표가 “위치: 좌표” 형태로 사진 아래에 출력됩니다.'; $('#ph-remove').hidden = !(ph.url || ph.caption); phErr('');
     pdlg.showModal();
   }
   $('#ph-file').addEventListener('change', () => {   // 선택한 파일 미리보기 (저장 전)
@@ -94,22 +94,26 @@
     if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { phErr('JPEG / PNG / WebP 사진만 등록할 수 있습니다.'); $('#ph-file').value = ''; return; }
     if (f.size > 5 * 1024 * 1024) { phErr('사진은 5MB 이하여야 합니다.'); $('#ph-file').value = ''; return; }
     const img = $('#ph-img'); img.src = URL.createObjectURL(f); img.hidden = false;
+    $('#ph-caption').textContent = '출력 문구: ' + fileLabel(f);
   });
+  /** 사진 설명 = 파일명(확장자 제외)에서 만든 위치 문구. 20250716_33.46726N_126.72351E → '위치: 33.46726N 126.72351E' (날짜 제외, N / E 사이 _ 는 공백). 형식이 다르면 파일명 그대로 */
+  const fileLabel = (f) => { const stem = f.name.replace(/\.[^.]*$/, ''), m = stem.match(/(\d+(?:\.\d+)?[NS])_(\d+(?:\.\d+)?[EW])/i); return m ? '위치: ' + m[1] + ' ' + m[2] : stem; };
   const toBase64 = (file) => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1] || ''); fr.onerror = no; fr.readAsDataURL(file); });
   const phMessage = (status) => status === 401 ? D.EDIT_MESSAGES.unauthorized : status === 403 ? D.EDIT_MESSAGES.forbidden : status === 404 ? '이 문장을 찾을 수 없습니다.' : '저장하지 못했습니다 (HTTP ' + status + ').';
   $('#ph-cancel').addEventListener('click', () => pdlg.close());
   $('#ph-save').addEventListener('click', async () => {
     if (phBusy) return; phBusy = true; phErr('');
     try {
-      const body = { caption: $('#ph-caption').value.trim() }, f = $('#ph-file').files[0];
-      if (f) body.imageBase64 = await toBase64(f);
+      const f = $('#ph-file').files[0];
+      if (!f) { pdlg.close(); return; }   // 새 사진이 없으면 바꿀 것이 없다 (설명은 파일명에서만 만들어진다)
+      const body = { caption: fileLabel(f), imageBase64: await toBase64(f) };
       const res = await fetch('/api/sentence-photos/' + encodeURIComponent(phRow.id), photoAuth({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
       if (!res.ok) { phErr(phMessage(res.status)); return; }
       pdlg.close(); await loadPhotos();
     } catch (e) { phErr('저장하지 못했습니다 (서버에 연결할 수 없습니다).'); } finally { phBusy = false; }
   });
   $('#ph-remove').addEventListener('click', async () => {
-    if (phBusy || !confirm('이 문장의 사진과 설명을 삭제할까요? (문장 자체는 그대로입니다)')) return; phBusy = true; phErr('');
+    if (phBusy || !confirm('이 문장의 사진을 삭제할까요? (문장 자체는 그대로입니다)')) return; phBusy = true; phErr('');
     try {
       const res = await fetch('/api/sentence-photos/' + encodeURIComponent(phRow.id), photoAuth({ method: 'DELETE' }));
       if (!res.ok) { phErr(phMessage(res.status)); return; }
@@ -204,27 +208,6 @@
     } finally { ndBusy = false; $('#n-save').disabled = false; }
   });
 
-  // ── 식물 설명 (drawer): 식물(seedId)마다 textarea + 개별 저장 → PUT /api/seed-descriptions/<seedId> (admin token). TREE 와 무관한 별도 metadata ──
-  const SD = window.PlantTreeSeedDescriptions, dsBoxes = new Map();
-  function renderDescriptions(values) {
-    const list = $('#ds-list'); list.textContent = '';
-    for (const s of Seeds.SEEDS) {
-      const ta = el('textarea', { rows: '8', 'data-seed': s.id, 'aria-label': s.name + ' 설명' }), msg = el('span', { class: 'meta' }), btn = el('button', { type: 'button' }, '저장');
-      ta.value = values[s.id] || ''; dsBoxes.set(s.id, ta);
-      btn.addEventListener('click', async () => {
-        btn.disabled = true; msg.textContent = '저장 중…';
-        try {
-          const r = await SD.save(s.id, ta.value, { token: window.PlantTreeAuth.getToken('admin') });
-          msg.textContent = r.ok ? '저장했습니다.' : r.status === 401 || r.status === 403 ? D.EDIT_MESSAGES[r.status === 401 ? 'unauthorized' : 'forbidden'] : '저장하지 못했습니다 (HTTP ' + r.status + ').';
-        } catch (e) { msg.textContent = '저장하지 못했습니다 (서버에 연결할 수 없습니다).'; }
-        btn.disabled = !canWrite;
-      });
-      btn.disabled = !canWrite;
-      list.append(el('div', { class: 'ds-item' }, el('label', {}, el('strong', {}, s.name)), ta, el('div', {}, btn, ' ', msg)));
-    }
-  }
-  renderDescriptions({});
-  SD.load().then(renderDescriptions, () => { $('#ds-list').prepend(el('p', { class: 'empty' }, '저장된 설명을 불러오지 못했습니다 (server.py 로 실행 중인지 확인).')); });
 
   // ── archive PNG: <img src> 는 Authorization header 를 붙일 수 없다 → 인증 fetch → blob → object URL. 화면에 보일 때 한 장씩 불러오고, 다시 그리거나 페이지를 떠날 때 revoke 한다 ──
   const objectUrls = new Set();
@@ -341,7 +324,7 @@
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           seedIn.value = seed; rlMsg('배치를 계산하는 중… (시드 ' + seed + (typed ? '' : ', ' + attempt + '/' + maxAttempts + '번째 시도') + ')');
           await new Promise((res) => setTimeout(res, 30));
-          const common = { treeJSON: cur, seed, measure, Layout: window.PlantTreeLayout, CFG, Seeds: window.PlantTreeSeeds, Floating: window.PlantTreeFloatingSeeds };
+          const common = { treeJSON: cur, seed, measure, Layout: window.PlantTreeLayout, CFG, Seeds: window.PlantTreeSeeds };
           r = window.PlantTreeRelayout.relayout(Object.assign(common, { maxLengthPx: limit, seedSpacing: parseInt($('#rl-spacing').value, 10) || 0, crossCount: Math.max(0, Math.min(10, parseInt($('#rl-ncross').value, 10) || 0)) }));
           if (r.ok) { okCount++; best = r; break; } else lastErr = r.error;
           seed = seed % 999999 + 1;

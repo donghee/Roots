@@ -63,7 +63,7 @@ test('정적 구조: layout 은 건드리지 않고 wrapper + CSS 로만, 평소
   const app = read('src/app.js'), html = read('index.html');
   for (const ev of ['pointermove', 'mousemove', 'pointerdown', 'mousedown', 'click', 'touchstart', 'keydown', 'wheel']) assert.ok(app.includes("'" + ev + "'"), ev);
   assert.ok(/!swayCfg\.ENABLED \|\| labMode \? null/.test(app), 'Layout Lab 제외');
-  assert.ok(/dlg\.open \|\| drawer\.isOpen\(\)/.test(app) && /reducedMotion: \(\) =>/.test(app));
+  assert.ok(/reducedMotion: \(\) =>/.test(app));
   assert.ok(/svg\.sway \.sway-tree \{ animation/.test(html) && !/\.sway-tree \{[^}]*animation/.test(html.replace(/svg\.sway \.sway-tree \{ animation[^}]*\}/, '')), 'animation 은 svg.sway 일 때만');
   assert.ok(/prefers-reduced-motion: reduce\) \{ svg\.sway \.sway-tree, svg\.sway \.sway-node \{ animation: none/.test(html));
   assert.ok(/transform-origin:0px \$\{originY\}px/.test(read('src/sway.js')) && /@keyframes sway-tree/.test(html) && /@keyframes sway-node/.test(html));

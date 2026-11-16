@@ -66,8 +66,8 @@
     if (n.deleted) return { ok: false, reason: 'deleted' };
     const t = String(text || '').trim();
     if (!t) return { ok: false, reason: 'empty' };
-    const r = tree.editNode(id, { text: t, name: String(name || '').trim() });
-    return r.editConflict ? { ok: false, reason: r.reason || 'edit-conflict' } : { ok: true };
+    const r = tree.editNode(id, { text: t, name: String(name || '').trim() }, { reflow: true });   // 현재 자리에 안 들어가면 영향받는 문장만 최소 이동
+    return r.editConflict ? { ok: false, reason: r.reason || 'edit-conflict' } : { ok: true, reflowed: !!r.reflowed, moved: r.moved || 0 };
   }
 
   // ── 새 문장 (관리자 작성) ───────────────────────────────────────────
@@ -138,7 +138,7 @@
   }
 
   const DELETE_MESSAGES = { 'has-children': '하위 문장이 있는 문장은 삭제할 수 없습니다.', seed: 'SEED 는 삭제할 수 없습니다.', locked: '잠긴 문장은 삭제할 수 없습니다. 잠금을 해제한 뒤 삭제하세요.', 'already-deleted': '이미 삭제된 문장입니다.', 'not-found': '문장을 찾을 수 없습니다.', conflict: '다른 화면에서 먼저 변경되어 최신 상태로 갱신했습니다. 다시 시도해 주세요.' };
-  const EDIT_MESSAGES = { seed: 'SEED 는 수정할 수 없습니다.', deleted: '삭제된 문장입니다.', empty: '문장을 입력해 주세요.', 'no-seed': '카테고리를 선택해 주세요.', 'no-space': '이 카테고리에 새 문장이 들어갈 자리를 찾지 못했습니다. 기존 문장은 그대로입니다.', 'not-found': '문장을 찾을 수 없습니다.', 'height-changed': '줄 수가 바뀌면서 하위 문장이 아래로 밀려 다른 문장이나 연결선과 겹치게 되어 저장할 수 없습니다. 줄 수를 줄이거나 `|` 위치를 바꿔 보세요. 기존 문장은 그대로입니다.', collision: '수정한 문장이 현재 공간에 들어가지 않아 저장할 수 없습니다. 기존 문장은 그대로입니다.', 'save-failed': '서버에 저장하지 못했습니다. 최신 서버 상태로 다시 불러왔습니다.', unauthorized: '관리자 token 이 없거나 올바르지 않습니다. setup.html 에서 admin token 을 확인해 주세요. TREE 는 그대로입니다.', forbidden: '이 token 은 관리자 권한이 없습니다. TREE 는 그대로입니다.' };
+  const EDIT_MESSAGES = { seed: 'SEED 는 수정할 수 없습니다.', deleted: '삭제된 문장입니다.', empty: '문장을 입력해 주세요.', 'no-seed': '카테고리를 선택해 주세요.', 'no-space': '이 카테고리에 새 문장이 들어갈 자리를 찾지 못했습니다. 기존 문장은 그대로입니다.', 'not-found': '문장을 찾을 수 없습니다.', 'height-changed': '줄 수가 바뀌면서 하위 문장이 아래로 밀려 다른 문장이나 연결선과 겹치게 되어 저장할 수 없습니다. 줄 수를 줄이거나 `|` 위치를 바꿔 보세요. 기존 문장은 그대로입니다.', collision: '수정한 문장이 현재 공간에 들어가지 않아 저장할 수 없습니다. 기존 문장은 그대로입니다.', 'reflow-failed': '주변 문장을 옮겨 봐도 수정한 문장이 들어갈 자리를 찾지 못했습니다. 문장을 줄이거나 `|` 위치를 바꿔 보세요. 기존 문장은 그대로입니다.', 'time-budget': '자리를 찾는 데 시간이 너무 오래 걸려 중단했습니다. 문장을 줄여 다시 시도해 주세요. 기존 문장은 그대로입니다.', 'save-failed': '서버에 저장하지 못했습니다. 최신 서버 상태로 다시 불러왔습니다.', unauthorized: '관리자 token 이 없거나 올바르지 않습니다. setup.html 에서 admin token 을 확인해 주세요. TREE 는 그대로입니다.', forbidden: '이 token 은 관리자 권한이 없습니다. TREE 는 그대로입니다.' };
 
   return { storageKey, treeFromJSON, sentenceRows, summarize, filterRows, deleteSentence, setLocked, setAllLocked, countLockChange, editSentence, rankParents, addSentence, sortPrints, filterPrints, fetchPrints, DELETE_MESSAGES, EDIT_MESSAGES };
 });

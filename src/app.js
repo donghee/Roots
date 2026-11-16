@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   const CFG = window.PlantTreeConfig;
-  const { PlantTree, plainText } = window.PlantTreeLayout, Viewport = window.PlantTreeViewport, Seeds = window.PlantTreeSeeds, SeedDrawer = window.PlantTreeSeedDrawer;
+  const { PlantTree, plainText } = window.PlantTreeLayout, Viewport = window.PlantTreeViewport, Seeds = window.PlantTreeSeeds;
   const $ = (s) => document.querySelector(s);
   const svg = $('#tree'), viewport = $('#viewport');
 
@@ -21,7 +21,6 @@
   svg.style.fontFamily = NODE_FONT_FAMILY;   // 문장 node 글꼴 (UI/로고는 --font)
   svg.style.fontSize = CFG.FONT_SIZE + 'px';
 
-  document.documentElement.style.setProperty('--drawer-w', CFG.SEED_DRAWER_WIDTH + 'px');
   svg.style.setProperty('--branch-w', CFG.BRANCH_STROKE_WIDTH);
   svg.style.setProperty('--ground-w', CFG.GROUND_STROKE_WIDTH);
 
@@ -81,7 +80,6 @@
   }
   /** 다른 화면(admin 등)이 먼저 저장했다. stale 상태는 서버를 덮어쓰지 않고, 최신 TREE 로 다시 불러온다. 입력창이 열려 있으면 닫힌 뒤에 한다. */
   function onVersionConflict() {
-    if (drawer.isOpen()) { conflictPending = true; silentReload = false; return; }
     reloadFromServer();
   }
   async function reloadFromServer(silent) {
@@ -96,7 +94,7 @@
 
   // ── 서버 연결 감시 / 장애 시 read-only (participant). 서버 모드(기본 변형)에서만 동작한다 ──
   //  장애 판단: GET /api/tree 가 연결 실패 / timeout / 5xx·비정상 응답, 또는 저장 PUT 이 같은 사유로 실패.
-  //  장애 중: 마지막 TREE 읽기 / scroll / SEED drawer 는 그대로, 새 문장 작성·저장·삭제만 차단 (입력창이 열려 있으면 내용 유지 + 저장 버튼만 비활성).
+  //  장애 중: 마지막 TREE 읽기 / scroll 은 그대로, 새 문장 작성·저장·삭제만 차단 (입력창이 열려 있으면 내용 유지 + 저장 버튼만 비활성).
   let offline = false, unsavedLocal = false, silentReload = false;
   const statusEl = $('#server-status'); { const t = document.createElement('span'); t.className = 'server-status-text'; t.textContent = CFG.UI_TEXT.SERVER_DOWN; statusEl.appendChild(t); }   // 내부 text 만 CSS animation 으로 이동
   function applyConnectionUI() {
@@ -134,7 +132,7 @@
   }
 
   // ── SEED 렌더 ─────────────────────────────────────────────────
-  // SEED 는 domain 상 root(식물 identity / anchor)이다. 화면에는 가로 기준선 아래의 SEED 아이콘만 그린다 (클릭 → 식물 drawer).
+  // SEED 는 domain 상 root(식물 identity / anchor)이다. 화면에는 가로 기준선 아래의 SEED 아이콘만 그린다.
   //  - 가로선 위 첫 문장은 SEED 의 첫 child 인 일반 sentence node (intro) 라서 아래 일반 node 렌더 경로가 그린다. SEED 전용 문장 renderer 는 없다.
   //  - 아이콘 path: src/seed-icon.js (assets/icons/seed.svg 와 같은 도형). S = 아이콘 높이, 폭은 비율대로. 색은 CSS(.seed-icon) 로 항상 검정.
   //  - trunk: 아이콘 위 → 기준선 → root(크기 0 anchor). 첫 문장은 일반 child 가지로 root 위에서 갈라진다.
@@ -145,7 +143,7 @@
     const im = new Image(); im.onload = () => { seedArt[s.id] = { href: s.seedSvg, aspect: im.naturalWidth && im.naturalHeight ? im.naturalWidth / im.naturalHeight : 1 }; res(); };
     im.onerror = () => { console.warn('[seed art] load failed:', s.seedSvg); res(); }; im.src = s.seedSvg; })));
   // 공중 씨앗 일러스트: CFG.FLOATING_SEED_ART = 'stone'(돌, assets/stone/*.svg) | 'plant'(기존 식물 씨앗 라인드로잉 — seedArt 그대로). 'plant' 로 바꾸면 이전 모습으로 돌아간다.
-  //  돌 SVG 는 A4 크기 캔버스 안에 돌이 작게 있어서, 파일은 그대로 두고 돌이 있는 영역(crop, viewBox 좌표)만 보이게 그린다. 식물 종류(seedId) 순서대로 stone1 / stone2 를 번갈아 쓴다 (클릭하면 원래 식물의 drawer).
+  //  돌 SVG 는 A4 크기 캔버스 안에 돌이 작게 있어서, 파일은 그대로 두고 돌이 있는 영역(crop, viewBox 좌표)만 보이게 그린다. 식물 종류(seedId) 순서대로 stone1 / stone2 를 번갈아 쓴다
   const stoneKinds = CFG.FLOATING_STONES, stoneArt = {};
   Seeds.SEEDS.forEach((sd, i) => { const k = stoneKinds[i % stoneKinds.length]; stoneArt[sd.id] = { href: k.href, aspect: k.crop[2] / k.crop[3], crop: k.crop, full: k.full }; });
   const floatArtOn = () => CFG.FLOATING_SEED_ART === 'stone';
@@ -179,6 +177,29 @@
     return [p[0], a, d, f];
   }
   const bezierOf = (s, e) => { const dy = e[1] - s[1], k = CFG.BRANCH_CURVE_K; return [s, [s[0], s[1] + dy * k], [e[0], e[1] - dy * k], e]; };
+  /** 가지 path 의 d. BRANCH_WIGGLE 이 켜져 있으면 곡선 위 점들을 법선 방향으로 살짝 흔든 뒤 Catmull-Rom 으로 이어 구불구불한 선을 만든다.
+   *  full = 전체 베지어(월드 좌표), X / Y = 월드 → 화면 투영, g = 그릴 비율(0..1, 성장 애니메이션). 양 끝(t=0, 1)은 흔들지 않는다 → 문장에 정확히 붙는다. */
+  function branchD(full, g, id, X, Y) {
+    const W = CFG.BRANCH_WIGGLE, ptS = (q) => `${X(q[0])},${Y(q[1])}`;
+    if (!W || !W.ENABLED) { const seg = g < 1 ? bezierPrefix(full, g) : full; return `M${ptS(seg[0])} C${ptS(seg[1])} ${ptS(seg[2])} ${ptS(seg[3])}`; }
+    const H = window.PlantTreeSway.hash01, [p0, p1, p2, p3] = full;
+    const at = (t) => { const u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t; return [a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]]; };
+    const len = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]) || 1, nSeg = Math.max(3, Math.ceil((len * g) / W.STEP_PX));
+    const f1 = Math.max(1, len / W.WAVELEN_PX), f2 = f1 * 1.9, ph1 = H(id + ':w1') * Math.PI * 2, ph2 = H(id + ':w2') * Math.PI * 2, amp = Math.min(W.AMP_PX, len * 0.06) * (0.75 + 0.25 * H(id + ':wa'));
+    const pts = [];
+    for (let i = 0; i <= nSeg; i++) {
+      const t = (i / nSeg) * g, c = at(t), a = at(Math.max(0, t - 0.01)), b = at(Math.min(1, t + 0.01));
+      const tx = b[0] - a[0], ty = b[1] - a[1], tl = Math.hypot(tx, ty) || 1;
+      const off = amp * Math.sin(Math.PI * t) * (0.7 * Math.sin(2 * Math.PI * f1 * t + ph1) + 0.3 * Math.sin(2 * Math.PI * f2 * t + ph2));   // 양 끝에서 0
+      pts.push([c[0] - (ty / tl) * off, c[1] + (tx / tl) * off]);
+    }
+    let d = `M${ptS(pts[0])}`;
+    for (let i = 0; i < pts.length - 1; i++) {   // Catmull-Rom → 3차 베지어
+      const a = pts[Math.max(0, i - 1)], b = pts[i], c = pts[i + 1], e = pts[Math.min(pts.length - 1, i + 2)];
+      d += ` C${ptS([b[0] + (c[0] - a[0]) / 6, b[1] + (c[1] - a[1]) / 6])} ${ptS([c[0] - (e[0] - b[0]) / 6, c[1] - (e[1] - b[1]) / 6])} ${ptS(c)}`;
+    }
+    return d;
+  }
   function snapshotPositions() { tree.recompute(); return new Map(tree.order.map((n) => [n.id, [n.x, n.y]])); }
   function cancelAnim() { if (anim && anim.raf) cancelAnimationFrame(anim.raf); anim = null; }
   function startAnim(from, news) {
@@ -247,9 +268,8 @@
       P.set(n.id, fresh(n.id) ? seg[3] : cur);
       if (n.deleted && !CFG.SHOW_DELETED_BRANCH) continue;
       if (isBlank(n)) continue;   // 아직 작성되지 않은 첫 문장 (admin 입력 대기): 가지도 그리지 않는다
-      const q = seg.map(([x, y]) => `${X(x)},${Y(y)}`);
       const rb = rootMap.get(n.id);
-      bufB.set(rb, bufB.get(rb) + `<path class="branch${n.deleted ? ' deleted' : ''}" data-for="${n.id}" d="M${q[0]} C${q[1]} ${q[2]} ${q[3]}"/>`);
+      bufB.set(rb, bufB.get(rb) + `<path class="branch${n.deleted ? ' deleted' : ''}" data-for="${n.id}" d="${branchD(full, g, n.id, X, Y)}"/>`);
     }
     const hl = dev.hl;
     refreshFound();
@@ -287,49 +307,45 @@
     }
     prevCanvas = { ox, height, X, Y, frame: fr };
     if (withPanel) renderPanel(width, height);
-    updateFloating(true);
+    updateFloating();
   }
 
-  // ── 공중 씨앗 (visual / click only): TREE 와 분리된 #floating-seeds layer. TREE JSON · 저장 · solver 와 무관하다. 계산은 src/floating-seeds.js ──
-  //  world(data) 좌표로 chunk 단위 생성: 보이는 chunk + buffer 만 그리고, 화면에서 멀어진 chunk 의 element 는 다음 갱신 때 사라진다 (DOM 이 쌓이지 않는다).
+  // ── 돌 씨앗 (visual only): 문장과 같은 월드 좌표 / 같은 변환(#world zoom, 같은 X·Y)으로 그린다. TREE JSON · 저장 · solver 와 무관하다. 배치 계산은 src/floating-seeds.js ──
+  //  배치(월드 좌표) 는 문장 구조(박스 위치 / 크기)가 바뀔 때만 다시 계산한다: 스크롤 / zoom / 창 크기 / 선택 / 폴링으로는 계산하지 않는다.
+  //  이전 배치는 localStorage 에 기억해 두고, 아직 유효한 돌은 그대로 둔다 (문장과 겹치거나 고립된 돌만 옮긴다). 렌더링은 계산된 월드 좌표를 X / Y 로 투영할 뿐이다.
   const Floating = window.PlantTreeFloatingSeeds, floatSvg = $('#floating-seeds'), floatOn = CFG.ENABLE_FLOATING_SEEDS;
-  let floatState = null, floatKey = '', floatCache = new Map();
-  const NO_TREE = { rects: [] };   // 씨앗 위치 계산에는 TREE 장애물을 쓰지 않는다 (문장이 씨앗을 피한다. 반대가 아니다)
-  function updateFloating(force) {
+  const STONES_KEY = CFG.STORAGE_KEY + ':stones:' + CFG.FLOATING_SEED_LAYOUT_VERSION;   // 배치 규칙(config)을 바꾸면 VERSION 을 올려 기억된 배치를 버리고 새 규칙으로 다시 놓는다
+  let stones = null, stonesSig = '', stonesDrawn = '', floatState = null;
+  function recomputeStones() {
+    const ids = Seeds.SEEDS.filter((s) => fArt(s.id)).map((s) => s.id);
+    const geo = Floating.geometryOf(tree.order), sig = Floating.signatureOf(geo.rects);
+    if (stones && sig === stonesSig) return;   // 문장 구조가 그대로면 위치도 그대로
+    let prev = stones;
+    if (!prev) { try { prev = JSON.parse(localStorage.getItem(STONES_KEY) || 'null'); } catch (e) { prev = null; } }
+    stones = Floating.computeStones({ rects: geo.rects, points: geo.points, prev, cfg: CFG, seedIds: ids, aspectOf: (id) => fArt(id).aspect });
+    stonesSig = sig;
+    try { localStorage.setItem(STONES_KEY, JSON.stringify(stones.map((p) => ({ id: p.id, x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 })))); } catch (e) { /* 저장 불가: 이번 세션만 */ }
+  }
+  function updateFloating() {
     if (!floatOn || !floatState || !floatState.ready) return;   // 성장 애니메이션 중에는 갱신하지 않는다 (끝나면 render → 다시 호출)
-    const { ox, width, height, X, Y, gy, cut } = floatState, ids = Seeds.SEEDS.filter((s) => fArt(s.id)).map((s) => s.id);
-    if (!ids.length) { if (floatSvg.firstChild) floatSvg.textContent = ''; return; }
-    const vw = viewport.clientWidth / viewScale, sl = viewport.scrollLeft / viewScale, center = sl + vw / 2 - ox, half = vw / 2 + CFG.FLOATING_SEED_BUFFER_PX;
-    const floatH = Math.max(height, viewport.clientHeight / viewScale + cut), off = 0;   // TREE 가 화면보다 낮으면 (world 는 위쪽 정렬) 아래쪽 빈 화면까지 씨앗 layer 를 늘린다
-    if (force) floatCache.clear();
-    const chunks = Floating.visibleChunks(center - half, center + half, CFG), bounds = { minX: -ox, maxX: width - ox };   // world 밖으로는 놓지 않는다
-    const all = [];
-    for (const c of chunks) { if (!floatCache.has(c)) floatCache.set(c, Floating.placeChunk(c, CFG, ids, (id) => fArt(id).aspect, NO_TREE)); all.push(...floatCache.get(c).filter((p) => p.x - p.w / 2 >= bounds.minX && p.x + p.w / 2 <= bounds.maxX)); }   // 위치는 TREE 와 무관하게 고정 (장애물 없음) — world 밖 씨앗은 옮기지 않고 거를 뿐이다
-    for (const c of [...floatCache.keys()]) if (!chunks.includes(c)) floatCache.delete(c);   // 멀어진 chunk 는 버린다
-    const picked = Floating.pickNearest(all, ids, center, CFG.FLOATING_SEED_PER_KIND), key = floatH + '|' + picked.map((p) => p.key).sort().join(',');
-    if (!force && key === floatKey) return;
-    floatKey = key; picked.sort((a, b) => (a.key < b.key ? -1 : 1));   // DOM 순서도 항상 같게
+    const { width, height, X, Y, gy, cut } = floatState;
+    if (!Seeds.SEEDS.some((s) => fArt(s.id))) { if (floatSvg.firstChild) floatSvg.textContent = ''; return; }
+    recomputeStones();
+    const floatH = Math.max(height, viewport.clientHeight / viewScale + cut), key = width + 'x' + floatH + '|' + stonesSig + '|' + X(0) + '|' + Y(0);
+    if (key === stonesDrawn) return;
+    stonesDrawn = key;
     floatSvg.setAttribute('width', width); floatSvg.setAttribute('height', floatH); floatSvg.setAttribute('viewBox', `0 0 ${width} ${floatH}`);
     let html = '';
-    for (const p of picked) {
-      const cx = X(p.x), cy = off + Y(p.y), top = cy - p.h / 2;
-      if (top < off + gy || cy + p.h / 2 > off + floatH) continue;   // 기준선 위(SEED 영역)로 올라오거나 canvas 아래를 벗어난 것
+    for (const p of stones) {
+      const cx = X(p.x), cy = Y(p.y), top = cy - p.h / 2;
+      if (top < gy || cy + p.h / 2 > floatH) continue;   // 기준선 위(SEED 영역)이거나 canvas 밖
       const fa = fArt(p.seedId), rot = `rotate(${p.rot.toFixed(1)} ${cx} ${cy})`;
       html += floatArtOn()
-        ? `<g class="floating-seed" data-seed="${p.seedId}" transform="${rot}"><svg class="seed-scale" x="${cx - p.w / 2}" y="${top}" width="${p.w}" height="${p.h}" viewBox="${fa.crop.join(' ')}" preserveAspectRatio="xMidYMid meet" overflow="hidden"><image href="${esc(fa.href)}" x="0" y="0" width="${fa.full[0]}" height="${fa.full[1]}"/></svg></g>`
-        : `<g class="floating-seed" data-seed="${p.seedId}" transform="${rot}"><image class="seed-scale" href="${esc(seedArt[p.seedId].href)}" x="${cx - p.w / 2}" y="${top}" width="${p.w}" height="${p.h}" preserveAspectRatio="xMidYMid meet"/></g>`;
+        ? `<g class="floating-seed" transform="${rot}"><svg x="${cx - p.w / 2}" y="${top}" width="${p.w}" height="${p.h}" viewBox="${fa.crop.join(' ')}" preserveAspectRatio="xMidYMid meet" overflow="hidden"><image href="${esc(fa.href)}" x="0" y="0" width="${fa.full[0]}" height="${fa.full[1]}"/></svg></g>`
+        : `<g class="floating-seed" transform="${rot}"><image href="${esc(seedArt[p.seedId].href)}" x="${cx - p.w / 2}" y="${top}" width="${p.w}" height="${p.h}" preserveAspectRatio="xMidYMid meet"/></g>`;
     }
     floatSvg.innerHTML = html;
   }
-  /** world 안의 모든 deterministic 씨앗 (화면에 보이는 것만이 아니다 — 스크롤하면 다른 씨앗이 보이므로, 새 문장이 어느 씨앗과도 겹치지 않아야 한다) */
-  function allSeedsInWorld() {
-    const { ox, width } = floatState, ids = Seeds.SEEDS.filter((s) => fArt(s.id)).map((s) => s.id), out = [];
-    for (const c of Floating.visibleChunks(-ox, width - ox, Object.assign({}, CFG, { FLOATING_SEED_BUFFER_PX: 0 }))) out.push(...Floating.placeChunk(c, CFG, ids, (id) => fArt(id).aspect, NO_TREE).filter((p) => p.x - p.w / 2 >= -ox && p.x + p.w / 2 <= width - ox));
-    return out;
-  }
-  /** 공중 씨앗 → solver 고정 장애물 [{x(가운데), y(바닥), w, h}] (회전한 bbox + CFG.FLOATING_SEED_OBSTACLE_MARGIN). solver 의 BOX_CLEARANCE 가 그 위에 더해진다 */
-  const seedObstacles = () => !floatOn || !floatState ? [] : allSeedsInWorld().map((p) => { const [hx, hy] = Floating.halfExtents(p.w, p.h, p.rot), m = CFG.FLOATING_SEED_OBSTACLE_MARGIN; return { x: p.x, y: p.y - hy - m, w: 2 * (hx + m), h: 2 * (hy + m) }; });
-  viewport.addEventListener('scroll', () => updateFloating(false), { passive: true });
 
   function renderPanel(width, height) { if (dev.onDraw) dev.onDraw(width, height); }   // Layout Lab 의 진단 panel (일반 실행에서는 아무것도 하지 않는다)
 
@@ -363,7 +379,7 @@
     viewport.scrollLeft = Viewport.scrollToCenter(prevCanvas.frame, s.x, viewport.clientWidth / viewScale) * viewScale;
     viewport.scrollTop = 0;
   }
-  /** 최초 로드 / 초기화 / 불러오기에서 한 번만: 모든 SEED 의 중심을 화면 중앙에 둔다 (이후 insertion/resize/drawer 에서는 호출하지 않는다) */
+  /** 최초 로드 / 초기화 / 불러오기에서 한 번만: 모든 SEED 의 중심을 화면 중앙에 둔다 (이후 insertion/resize 에서는 호출하지 않는다) */
   function frameInitial() {
     if (!prevCanvas) return;
     viewport.scrollLeft = Viewport.scrollToCenter(prevCanvas.frame, meanRootX(), viewport.clientWidth / viewScale) * viewScale;
@@ -469,7 +485,6 @@
   pv.addEventListener('cancel', (e) => { if (pvNotice.isOpen()) { e.preventDefault(); pvNotice.close(); } });   // ESC: 알림이 떠 있으면 알림만 닫는다
   let lastPrint = null, savingPrint = false;
   { const root = document.documentElement.style, P = CFG.PRINT;   // 출력 임시값은 config PRINT 한 곳 → CSS 변수
-    root.setProperty('--seed-hover-scale', CFG.SEED_HOVER_SCALE); root.setProperty('--seed-hover-ms', CFG.SEED_HOVER_TRANSITION_MS + 'ms');
     root.setProperty('--print-width-mm', P.PAPER_WIDTH_MM); root.setProperty('--print-padding-x-mm', P.PADDING_X_MM); root.setProperty('--print-padding-y-mm', P.PADDING_Y_MM);
     root.setProperty('--print-caption-size-mm', P.CAPTION_SIZE_MM); root.setProperty('--print-caption-weight', P.CAPTION_WEIGHT); root.setProperty('--print-caption-line-height', P.CAPTION_LINE_HEIGHT); root.setProperty('--print-gap-caption-image-mm', P.GAP_CAPTION_IMAGE_MM); root.setProperty('--print-credit-size-mm', P.CREDIT_SIZE_MM); root.setProperty('--print-gap-image-credit-mm', P.GAP_IMAGE_CREDIT_MM);
     root.setProperty('--print-padding-bottom-mm', P.PADDING_BOTTOM_MM); root.setProperty('--print-image-width-mm', P.IMAGE_WIDTH_MM);
@@ -479,7 +494,7 @@
     root.setProperty('--print-gap-image-body-mm', P.GAP_IMAGE_BODY_MM); root.setProperty('--print-gap-sentence-mm', P.GAP_SENTENCE_MM);
     root.setProperty('--print-gap-body-attribution-mm', P.GAP_BODY_ATTRIBUTION_MM); root.setProperty('--print-attribution-size-mm', P.ATTRIBUTION_SIZE_MM);
     root.setProperty('--print-attribution-line-height', P.ATTRIBUTION_LINE_HEIGHT); root.setProperty('--print-attribution-color', P.ATTRIBUTION_COLOR);
-    $('#print-sheet').style.fontFamily = NODE_FONT_FAMILY; $('#ps-attr').style.fontFamily = CFG.FONT_FAMILY; $('#ps-caption').style.fontFamily = CFG.FONT_FAMILY; $('#ps-credit').style.fontFamily = CFG.FONT_FAMILY; $('#ps-foot').style.fontFamily = CFG.FONT_FAMILY; $('#ps-foot').textContent = P.FOOTER_TEXT; }   // 출처 = drawer 와 같은 고딕(FONT_FAMILY), 맨 아래 문구 = 명조
+    $('#print-sheet').style.fontFamily = NODE_FONT_FAMILY; $('#ps-attr').style.fontFamily = CFG.FONT_FAMILY; $('#ps-caption').style.fontFamily = CFG.FONT_FAMILY; $('#ps-credit').style.fontFamily = CFG.FONT_FAMILY; $('#ps-foot').style.fontFamily = CFG.FONT_FAMILY; $('#ps-foot').textContent = P.FOOTER_TEXT; }   // 출처 = 같은 고딕(FONT_FAMILY), 맨 아래 문구 = 명조
 
   // 출력 미리보기 (구현은 유지; participant 팝업의 접근 버튼만 제거했다. 나중에 출력 흐름에서 openPrintPreview 를 연결한다)
   /** 출력 composition (read-only: tree / 저장과 무관). selectedId 문장에 text/name 을 이을 때의 출력물. 새 문장이 tree 에 들어가기 전의 tree 로 계산해야 자기 자신이 related 로 뽑히지 않는다. */
@@ -590,38 +605,18 @@
   viewport.addEventListener('pointercancel', endPan);
   viewport.addEventListener('click', (e) => { if (suppressClick) { suppressClick = false; e.stopPropagation(); e.preventDefault(); } }, true);   // 드래그 끝에 생기는 click 은 버린다
 
-  // ── SEED 정보 drawer (오른쪽 overlay: TREE canvas / scroll / solver 와 무관) ──
-  // 식물 설명: 서버(GET /api/seed-descriptions)에서 읽는다 — 모든 역할이 같은 값. drawer 를 열 때마다 다시 읽어 admin 의 수정이 바로 보인다. 비어 있으면 설명 영역이 숨겨진다
-  let seedDescriptions = {};
-  const refreshDescriptions = () => window.PlantTreeSeedDescriptions.load().then((d) => { seedDescriptions = d; drawer.refresh(); }).catch(() => { /* 서버 없음: 이전 값 유지 */ });
-  const drawer = SeedDrawer.createSeedDrawer({
-    seeds: Seeds.byId, describe: (id) => seedDescriptions[id] || '',
-    renderDescription: (text, els) => {   // 맨 앞 "라벨: 값" 줄 → 사진 아래 오른쪽 정보 / 나머지: 본문 [n] → 윗첨자, 줄 시작 "[n] 내용" → 하단 각주 (plain text → DOM, innerHTML 없음)
-      const { info, rest } = window.PlantTreeInfo.split(text);
-      window.PlantTreeInfo.render(document, els.facts, info);
-      window.PlantTreeFootnotes.render(document, els.description, els.footnotes, rest);
-    },
-    els: { root: $('#seed-drawer'), title: $('#seed-drawer-title'), facts: $('#seed-drawer-facts'), image: $('#seed-drawer-image'), imagePlaceholder: $('#seed-drawer-image-ph'),
-      description: $('#seed-drawer-desc'), footnotes: $('#seed-drawer-notes'), close: $('#seed-drawer-close') },
-    onToggle: (open) => { $('#stage').classList.toggle('drawer-open', open); if (open) refreshDescriptions(); else if (conflictPending) reloadFromServer(silentReload); },   // zoom 컨트롤 위치만 정리 (layout 영향 없음)
-  });
   // (문장 입력 / 관리자 [첫 문장 쓰기] 버튼은 이 화면에서 제거했다 — 문장 관리는 admin.html)
-  // ── 알림 popup (viewport overlay; TREE canvas / drawer / solver 와 무관). 문구는 config UI_TEXT ──
+  // ── 알림 popup (viewport overlay; TREE canvas / solver 와 무관). 문구는 config UI_TEXT ──
   const notice = window.PlantTreeNotice.createNotice({ els: { root: $('#notice'), message: $('#notice .notice-message'), ok: $('#notice .notice-ok') }, okText: CFG.UI_TEXT.OK });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (notice.isOpen()) { notice.close(); return; }
-    if (drawer.isOpen() && !selDlg.open) drawer.close();
   });
 
-  // 공중 씨앗 click → 같은 seedId 의 기존 식물 drawer (문장 작성 / node 선택 / 새 SEED 없음). 가로선 아래 씨앗도 click 으로만 drawer 를 연다 (아래 svg click handler) — hover 는 크기만 바뀐다
-  floatSvg.addEventListener('click', (e) => { const el = e.target.closest('.floating-seed'); if (!el) return; e.stopPropagation(); drawer.open(el.dataset.seed); });
   svg.addEventListener('click', async (e) => {
-    const icon = e.target.closest('.seed-icon-wrap');   // 씨앗 그림 → 식물 설명 drawer (문장 작성은 열지 않는다)
-    if (icon) { const sg = icon.closest('.node.seed'); if (sg) { drawer.open(sg.dataset.id); } return; }
     const g = e.target.closest('.node');
     if (!g) { if (targetId !== tree.roots[0] && tree.nodes.has(targetId) && tree.nodes.get(targetId).parentId) { editing = null; targetId = tree.rootOf(targetId); render(); } return; }   // 빈 곳을 누르면 선택 해제 (관람 화면만)
-    if (g.classList.contains('seed')) return;   // SEED root 는 문장이 아니다 (씨앗 그림 클릭은 위에서 drawer 로 처리)
+    if (g.classList.contains('seed')) return;   // SEED root 는 문장이 아니다 (씨앗 그림 클릭은 위에서 무시)
     selectSentence(g.dataset.id);   // 누구나(token 없이) 문장을 선택할 수 있다 — 선택만 하고 아무것도 쓰지 않는다
   });
 
@@ -644,7 +639,7 @@
   }
   const swayCtl = !swayCfg.ENABLED ? null : window.PlantTreeSway.createIdleSway({
     idleMs: swayCfg.IDLE_START_MS,
-    isBlocked: () => drawer.isOpen() || document.hidden || !!anim,   // drawer / 성장 애니메이션 중에는 시작하지 않는다 (popup 이 열려 있어도 뒤 화면은 계속 흔들린다)
+    isBlocked: () => document.hidden || !!anim,   // 성장 애니메이션 중에는 시작하지 않는다 (popup 이 열려 있어도 뒤 화면은 계속 흔들린다)
     reducedMotion: () => !!(reducedMotionQ && reducedMotionQ.matches),   // prefers-reduced-motion: 시작하지 않는다 (CSS 도 이중으로 끈다)
     onStart: () => svg.classList.add('sway'), onStop: swayStopSmooth,
     now: () => performance.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (id) => clearTimeout(id),
@@ -668,7 +663,6 @@
   async function boot() {
     await loadNodeFonts(4000); widthCache.clear();   // 위 let tree = newTree() 가 fallback 폰트로 잰 폭을 버린다
     await loadSeedArt();
-    refreshDescriptions();
     try { const r = await repo.load(); tree = parseTree(r.tree) || newTree(); } catch (e) { tree = newTree(); }
     targetId = tree.roots[0];
     booted = true;

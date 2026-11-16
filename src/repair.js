@@ -51,7 +51,7 @@
       for (const r of tree.roots) walk(r);
       // TREE 소속: 새 node 가 속한 TREE(home) 의 노드만 움직인다. 다른 TREE 는 움직일 수 없는 obstacle 이다 (forest-level 이동은 이번 solver 의 범위 밖).
       this.rootOf = new Map(); for (const r of tree.roots) for (const id of this.sub.get(r)) this.rootOf.set(id, r);
-      this.homeRoot = this.node ? this.rootOf.get(this.newId) : null;
+      this.homeRoot = this.node ? this.rootOf.get(this.newId) : (ctx.homeRoot || null);   // node 없는 solve(문장 수정 reflow)는 ctx.homeRoot 의 TREE 안에서만 움직인다
       this.subSet = new Map(); // 지연 생성
       this.evals = 0;
       // 새 노드 envelope (현재 config 의 normal/local 범위): level 1..MAX_LEVEL, |dx| ≤ reach
@@ -307,7 +307,7 @@
         if (this.newId) this.allowed.add(this.newId);
         for (const c of this.initial.conflicts) {
           const x = c.type === 'box' ? [c.a, c.b] : [c.c, c.b];
-          if (x.some((q) => q.id === this.newId)) for (const q of x) if (!this.rootIds.has(q.id)) this.allowed.add(q.id);
+          if (!this.newId || x.some((q) => q.id === this.newId)) for (const q of x) if (!this.rootIds.has(q.id)) this.allowed.add(q.id);
         }
         if (name === 'D') for (const id of [...this.allowed]) { this.stage = st; this.allowed.delete(id); this.mark(id); }
       }

@@ -116,19 +116,10 @@ test('실제 테스트 문장: composeOutput 의 related 3 은 findRelatedSenten
   const c = Rel.composeOutput({ relatedSentences: rel, corpus: Rel.corpusOf(t), selectedSentence: { id: sel.id, text: sel.text }, newSentence: { text: NEW } });
   assert.deepStrictEqual(c.sentences.slice().sort(), rel.map((r) => r.text).concat([sel.text, NEW]).sort());
 });
-test('식물 이미지: SEED 별 경로 연결 / drawer 이미지·placeholder·로딩 실패 fallback / 출력 대표 식물 = selected 의 home SEED', () => {
-  const { createSeedDrawer } = require('../src/seed-drawer.js');
+test('식물 이미지: SEED 별 경로 연결 / 출력 대표 식물 = selected 의 home SEED', () => {
   const want = { 'seed-paulownia': './assets/plants/paulownia.png', 'seed-humulus': './assets/plants/humulus.png', 'seed-ragweed': './assets/plants/ragweed.png' };
   assert.strictEqual(Seeds.byId['seed-solidago'].image, null); assert.strictEqual(Seeds.byId['seed-paspalum'].image, null);   // 이미지 미정 → drawer placeholder
   for (const [id, img] of Object.entries(want)) { assert.strictEqual(Seeds.byId[id].image, img); assert.ok(fs.existsSync(path.join(__dirname, '..', img)), img + ' 파일 없음'); }
-  const el = () => ({ textContent: '', hidden: true, dataset: {}, src: '', alt: '', handlers: {}, addEventListener(t, f) { this.handlers[t] = f; } });
-  const els = { root: el(), title: el(), image: el(), imagePlaceholder: el(), description: el(), close: el() };
-  const d = createSeedDrawer({ seeds: Object.assign({}, Seeds.byId, { 'seed-none': { id: 'seed-none', name: '없음', image: null, description: '' } }), els });
-  d.open('seed-ragweed'); assert.strictEqual(els.image.src, want['seed-ragweed']); assert.strictEqual(els.image.hidden, false); assert.strictEqual(els.imagePlaceholder.hidden, true);
-  d.open('seed-solidago'); assert.strictEqual(els.image.hidden, true); assert.strictEqual(els.imagePlaceholder.hidden, false);   // 이미지 없는 SEED
-  els.image.handlers.error(); assert.strictEqual(els.image.hidden, true); assert.strictEqual(els.imagePlaceholder.hidden, false); assert.strictEqual(els.imagePlaceholder.textContent, '이미지 준비 중');   // 로딩 실패
-  d.open('seed-none'); assert.strictEqual(els.image.hidden, true); assert.strictEqual(els.imagePlaceholder.hidden, false);                                                                      // 이미지 없음
-  d.open('seed-humulus'); assert.strictEqual(els.image.hidden, false); assert.strictEqual(els.imagePlaceholder.hidden, true);                                                                   // 다음 SEED 에서 복구
   // 출력 대표 식물: related 가 다른 TREE 여도 selected 의 home SEED
   const t = require('../src/test-fixture.js').buildFixture({ nodeMode: 'measured' }).tree, NEW = '도로변과 하천은 씨앗이 이동하는 통로가 된다';
   const sel = [...t.nodes.values()].find((n) => n.text === '빈 공간은 새로운 종이 정착할 가능성을 만든다.');   // 갯오동나무 TREE
