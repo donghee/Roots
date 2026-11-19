@@ -62,10 +62,10 @@
   /* 문장 검색창(#search): 오른쪽 상단 고정 (position: fixed = 브라우저 기준, TREE scroll / pan / 배율과 무관). 얇은 사각 테두리 + 돋보기, 그림자 / 장식 없음.
      배경은 캔버스색 한 겹 — 뒤의 문장 / 연결선이 입력창 안으로 비치지 않게 한다. */
   #stage { --search-right: 28px; }
-  #search { position: fixed; top: 20px; right: var(--search-right); z-index: 2; width: 200px; height: 30px; display: flex; align-items: center; background: var(--canvas-bg); border: 1px solid var(--ui-ink); color: var(--ui-ink); }
-  #search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: inherit; font: 400 13px/1 var(--font); padding: 0 4px 0 9px; border-radius: 0; -webkit-appearance: none; appearance: none; }
+  #search { position: fixed; top: 20px; right: var(--search-right); z-index: 2; width: 270px; height: 45px; display: flex; align-items: center; background: var(--canvas-bg); border: 1px solid var(--ui-ink); color: var(--ui-ink); }
+  #search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: inherit; font: 400 19.5px/1 var(--font); padding: 0 6px 0 14px; border-radius: 0; -webkit-appearance: none; appearance: none; }
   #search input::placeholder { color: var(--muted); opacity: 1; }
-  #search svg { flex: none; width: 15px; height: 15px; margin-right: 8px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
+  #search svg { flex: none; width: 22px; height: 22px; margin-right: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
   /* zoom 컨트롤(#zoom-control): 화면 오른쪽 + 화면 높이 정중앙. 폭 = --zoom-w. 래퍼는 pointer-events: none, 실제 + / − 버튼만 auto → TREE pan / 클릭을 막지 않는다 */
   #zoom-control { --zoom-w: 48px; position: fixed; top: 50%; transform: translateY(-50%); z-index: 2; width: var(--zoom-w); aspect-ratio: 71.5346 / 130.379; pointer-events: none; user-select: none;
                   right: var(--zoom-right);

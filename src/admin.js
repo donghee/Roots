@@ -96,8 +96,8 @@
     const img = $('#ph-img'); img.src = URL.createObjectURL(f); img.hidden = false;
     $('#ph-caption').textContent = '출력 문구: ' + fileLabel(f);
   });
-  /** 사진 설명 = 파일명(확장자 제외)에서 만든 위치 문구. 20250716_33.46726N_126.72351E → '위치: 33.46726N 126.72351E' (날짜 제외, N / E 사이 _ 는 공백). 형식이 다르면 파일명 그대로 */
-  const fileLabel = (f) => { const stem = f.name.replace(/\.[^.]*$/, ''), m = stem.match(/(\d+(?:\.\d+)?[NS])_(\d+(?:\.\d+)?[EW])/i); return m ? '위치: ' + m[1] + ' ' + m[2] : stem; };
+  /** 사진 설명 = 파일명(확장자 제외)에서 만든 위치 문구. 20250716_33.46726N_126.72351E → '위치: 33.46726N 126.72351E' (날짜 제외, N / E 사이 _ 는 공백). 좌표 대신 '알 수 없음' 이 있으면 '위치: 알 수 없음'. 형식이 다르면 파일명 그대로 */
+  const fileLabel = (f) => { const stem = f.name.normalize('NFC').replace(/\.[^.]*$/, ''), m = stem.match(/(\d+(?:\.\d+)?[NS])_(\d+(?:\.\d+)?[EW])/i); return m ? '위치: ' + m[1] + ' ' + m[2] : /알[\s_]*수[\s_]*없음/.test(stem) ? '위치: 알 수 없음' : stem; };
   const toBase64 = (file) => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1] || ''); fr.onerror = no; fr.readAsDataURL(file); });
   const phMessage = (status) => status === 401 ? D.EDIT_MESSAGES.unauthorized : status === 403 ? D.EDIT_MESSAGES.forbidden : status === 404 ? '이 문장을 찾을 수 없습니다.' : '저장하지 못했습니다 (HTTP ' + status + ').';
   $('#ph-cancel').addEventListener('click', () => pdlg.close());

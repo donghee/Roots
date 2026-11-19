@@ -39,7 +39,9 @@
   /** 문장 items + 사진 map({ id: { url, caption } }) → 묶음 [{ id, role, text, photo: url|null, caption, missing: ['photo'|'caption'] }]. 대응은 문장 id 로만 한다 */
   function bundle(items, photos) {
     return items.map((it) => {
-      const ph = (photos && Object.prototype.hasOwnProperty.call(photos, it.id) && photos[it.id]) || {}, photo = ph.url || null, caption = String(ph.caption || '').trim(), missing = [];
+      const ph = (photos && Object.prototype.hasOwnProperty.call(photos, it.id) && photos[it.id]) || {}, photo = ph.url || null, missing = [];
+      let caption = String(ph.caption || '').normalize('NFC').trim();
+      if (/^알[\s_]*수[\s_]*없음$/.test(caption)) caption = '위치: 알 수 없음';
       if (!photo) missing.push('photo');
       if (!caption) missing.push('caption');
       return { id: it.id, role: it.role, rank: it.rank, text: it.text, photo, caption, missing };
