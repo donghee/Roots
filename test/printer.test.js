@@ -21,7 +21,7 @@ async function withServer(args, rc, fn) {
     { stdio: ['ignore', 'pipe', 'pipe'], env: Object.assign({}, process.env, { PATH: s.bin + ':' + process.env.PATH, FAKE_LP_RC: String(rc) }) });
   let stderr = ''; srv.stderr.on('data', (d) => (stderr += d));
   await new Promise((res, rej) => { srv.stdout.once('data', res); srv.on('exit', () => rej(new Error('exit'))); setTimeout(() => rej(new Error('timeout')), 8000); });
-  const post = async (body) => { const r = await fetch('http://127.0.0.1:' + p + '/api/save-print', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
+  const post = async (body) => { const r = await fetch('http://127.0.0.1:' + p + '/api/save-print', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json(), url: r.url }; };
   try { await fn({ post, s, stderr: () => stderr }); } finally { srv.kill(); fs.rmSync(s.dir, { recursive: true, force: true }); }
 }
 const meta = { seedId: 'seed-ragweed', sentences: [] };
@@ -38,6 +38,19 @@ test('--printer 지정: archive 저장 뒤 같은 PNG 를 lp -d <printer> <file>
   assert.strictEqual(path.basename(file), r.body.png);                                     // archive 로 저장된 바로 그 파일
   assert.strictEqual(fs.readFileSync(path.join(s.dir, 'last-printed.png')).toString(), Buffer.from(PNG, 'base64').toString());
   const rec = JSON.parse(fs.readFileSync(path.join(s.dir, 'prints', r.body.json), 'utf8')); assert.strictEqual(rec.printStatus, 'printed'); assert.strictEqual(rec.printerName, 'my_printer-1');
+}));
+
+test('--printer webusb: lp 호출 없이 status webusb + pending 기록, /api/print-result 로 한 번만 갱신', () => withServer(['--printer', 'webusb'], 0, async ({ post, s }) => {
+  const r = await post({ png: PNG, metadata: meta, print: true });
+  assert.strictEqual(r.status, 200); assert.strictEqual(r.body.print.status, 'webusb'); assert.strictEqual(s.log(), '');
+  const recPath = path.join(s.dir, 'prints', r.body.json), rec = () => JSON.parse(fs.readFileSync(recPath, 'utf8'));
+  assert.strictEqual(rec().printStatus, 'webusb-pending'); assert.strictEqual(rec().printerName, 'webusb');
+  const base = r.url, result = async (body) => { const x = await fetch(base.replace('/api/save-print', '/api/print-result'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return x.status; };
+  assert.strictEqual(await result({ json: r.body.json, status: 'bogus' }), 400);
+  assert.strictEqual(await result({ json: '../x.json', status: 'printed' }), 404);
+  assert.strictEqual(await result({ json: r.body.json, status: 'failed', error: 'TRANSPORT_CONNECT_FAILED' }), 200);
+  assert.strictEqual(rec().printStatus, 'failed'); assert.strictEqual(rec().printError, 'TRANSPORT_CONNECT_FAILED');
+  assert.strictEqual(await result({ json: r.body.json, status: 'printed' }), 409);              // pending 이 아니면 바꿀 수 없다
 }));
 
 test('print 요청이 없으면(예: Lab 의 archive 저장) 출력하지 않음', () => withServer(['--printer', 'p1'], 0, async ({ post, s }) => {

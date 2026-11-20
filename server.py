@@ -13,6 +13,9 @@ plant-tree-design 로컬 서버 (표준 라이브러리만 사용).
      같은 PNG 를 `lp -d <printer> <png>` (subprocess, shell 없음) 로 1장 출력한다. 응답에 "print": { "status": "printed" | "failed" | "disabled", ... } 를 덧붙인다.
      요청에 "printPng"(base64 PNG)가 있으면 archive 대신 그 raster 를 출력한다 (archive 와 프린터용 raster 분리용). --printer 가 없으면 출력 기능은 꺼져 있다 (archive 만 저장).
      프린터 이름은 runtime 설정이다 (코드 / DB 에 저장하지 않는다). 컴퓨터를 바꾸면 `lpstat -a` 로 이름을 확인해 --printer 값만 바꾼다.
+ - WebUSB 출력: `--printer webusb` 이면 서버는 lp 를 부르지 않는다. archive 저장 뒤 "print": { "status": "webusb" } 를 돌려주고 기록에 printStatus "webusb-pending" 을 남긴다.
+     실제 출력은 브라우저(Chrome WebUSB + nemonic Web SDK, src/webusb-print.js)가 하고, 결과를 POST /api/print-result { "json": "<기록 JSON 이름>", "status": "printed" | "failed", "error"? } 로 알린다.
+     print-result 는 token 없이 호출할 수 있지만 printStatus 가 "webusb-pending" 인 기록만 한 번 바꿀 수 있다.
  - GET /api/prints : (관리자용, read-only) exports/prints/ 의 JSON metadata 목록 { "ok": true, "prints": [ {...metadata, "files": {...}}, ... ] } (최신순)
  - GET /api/prints/<name>.png|.json : exports/prints/ 안의 파일 한 개 (파일명 화이트리스트 + 경로 이탈 방지)
  - GET /api/tree : 서버 TREE 상태 { "ok": true, "version": N, "updatedAt": "...", "tree": {...} }  (아직 없으면 version 0, tree null)
@@ -708,6 +711,7 @@ def normalize_allowed_hosts(extra):
 # ── 프린터 출력 (macOS/CUPS lp) ───────────────────────────────────────────
 PRINTER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$")   # CUPS destination 이름. 공백 / '/' / 선행 '-' 불가
 LP_TIMEOUT_S = 30
+WEBUSB_PRINTER = "webusb"   # --printer webusb : 서버는 출력하지 않고 브라우저(WebUSB)가 출력한다
 
 
 def log(msg):
@@ -1134,6 +1138,8 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                 except (sqlite3.Error, OSError, ValueError) as e:
                     return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "restore failed (TREE unchanged): %s" % e})
                 return self._json(HTTPStatus.OK, {"ok": True, "version": version, "updatedAt": updated_at, "preRestore": pre})
+            if route == "/api/print-result":
+                return self._print_result(exports_dir)
             if route != "/api/save-print":
                 return self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
             if host_name(self.headers.get("Host")) not in allowed:     # DNS rebinding 방지
@@ -1189,10 +1195,50 @@ def make_handler(exports_dir, db_path=DEFAULT_DB, backups_dir=DEFAULT_BACKUPS, a
                         print_lock.release()
             return self._json(HTTPStatus.OK, resp)
 
+        def _print_result(self, exports_dir):
+            """WebUSB 출력 결과 보고: { json, status: printed|failed, error? }. printStatus 가 webusb-pending 인 기록만 바꾼다 (한 번)."""
+            if host_name(self.headers.get("Host")) not in allowed:     # DNS rebinding 방지
+                return self._json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "forbidden host"})
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length <= 0 or length > 4096:
+                return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "bad content length"})
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                name, status = payload["json"], payload["status"]
+                if not isinstance(name, str) or not name.endswith(".json") or status not in ("printed", "failed"):
+                    raise ValueError("bad fields")
+                error = payload.get("error")
+                error = str(error)[:300] if error is not None else None
+            except (ValueError, KeyError, TypeError, UnicodeDecodeError) as e:
+                return self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "bad request: %s" % e})
+            with save_lock:
+                path = safe_print_path(exports_dir, name)
+                if not path:
+                    return self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        current = json.load(f).get("printStatus")
+                except (OSError, ValueError):
+                    current = None
+                if current != "webusb-pending":
+                    return self._json(HTTPStatus.CONFLICT, {"ok": False, "error": "not pending"})
+                fields = {"printStatus": status}
+                if error:
+                    fields["printError"] = error
+                update_record(path, fields)
+            log("webusb print %s: %s%s" % (status, name, (" (%s)" % error) if error else ""))
+            return self._json(HTTPStatus.OK, {"ok": True})
+
         def _print_archive(self, payload, exports_dir, png_name, json_name):
             """저장된 archive PNG (또는 요청의 printPng raster) 를 프린터로 보낸다. 실패해도 archive / TREE 는 그대로. 재시도하지 않는다."""
             if not printer:
                 return {"status": "disabled"}
+            if printer == WEBUSB_PRINTER:      # 브라우저가 WebUSB 로 출력하고 /api/print-result 로 결과를 알린다
+                update_record(os.path.join(exports_dir, json_name), {"printStatus": "webusb-pending", "printerName": WEBUSB_PRINTER})
+                return {"status": "webusb"}
             tmp_path = None
             try:
                 path = os.path.join(exports_dir, png_name)
@@ -1239,7 +1285,7 @@ def main(argv=None):
     ap.add_argument("--allowed-host", action="append", default=[], metavar="HOST",
                     help="쓰기 요청(PUT/POST)에 추가로 허용할 Host (예: 서버 컴퓨터의 LAN IP 172.30.1.97). 여러 번 지정 가능. 기본은 localhost / 127.0.0.1 만")
     ap.add_argument("--printer", default=None, metavar="NAME",
-                    help="자동 출력에 쓸 CUPS printer 이름 (`lpstat -a` 로 확인). 지정하지 않으면 자동 출력은 꺼져 있다")
+                    help="자동 출력에 쓸 CUPS printer 이름 (`lpstat -a` 로 확인). 'webusb' 이면 브라우저가 WebUSB 로 출력한다. 지정하지 않으면 자동 출력은 꺼져 있다")
     ap.add_argument("--db", default=DEFAULT_DB, help="SQLite 파일 (기본: data/plant-tree.db)")
     ap.add_argument("--backups-dir", default=DEFAULT_BACKUPS, help="TREE 백업 폴더 (기본: backups/tree)")
     ap.add_argument("--exports-dir", default=os.path.join(ROOT, "exports", "prints"))

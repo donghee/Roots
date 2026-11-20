@@ -162,6 +162,12 @@
       COOLDOWN_MS: 4000,            // 출력 성공 뒤 버튼을 다시 누를 수 있기까지 (중복 인쇄 방지)
     },
     PRINTER_IMAGE_WIDTH_PX: null,   // null = 프린터에도 archive PNG 를 그대로 보낸다. 숫자(px)를 주면 그 폭으로 따로 렌더링한 raster 를 프린터로 보낸다 (archive 는 그대로)
+    // ── WebUSB 출력 (server.py --printer webusb): 브라우저가 nemonic Web SDK 로 직접 출력한다 (src/webusb-print.js) ──
+    WEBUSB_PRINT: Object.freeze({
+      MODEL: 'MIP-001',   // 권한이 있는 USB 프린터 중 이 이름을 먼저 고른다
+      WIDTH_PX: 576,      // MIP-001 인쇄 폭(px). 출력용 canvas 를 이 폭으로 따로 렌더링한다 (archive PNG 는 그대로)
+      DITHER: true,       // 사진이 들어가므로 SDK dither 사용. 글자만 출력하면 false 가 더 선명하다
+    }),
     // ── 씨앗 그림 / 공중 씨앗 (participant 화면). 값은 모두 시작점 — 화면을 보며 조정한다 ──
     FLOATING_SEED_ART: 'stone',        // 공중 씨앗 일러스트: 'stone' = assets/stone/stone1·2.svg / 'plant' = 기존 식물 씨앗 라인드로잉 (복원용)
     FLOATING_STONES: Object.freeze([   // crop = [x, y, w, h] (SVG viewBox 좌표, 돌 영역 + 여백 6). full = 원본 viewBox 크기. SVG 파일 자체는 수정하지 않는다

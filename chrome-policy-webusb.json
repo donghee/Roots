@@ -1,0 +1,8 @@
+{
+  "WebUsbAllowDevicesForUrls": [
+    {
+      "devices": [{ "vendor_id": 7306, "product_id": 14881 }],
+      "urls": ["http://localhost:8001", "http://127.0.0.1:8001"]
+    }
+  ]
+}

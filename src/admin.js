@@ -241,7 +241,7 @@
       const sentences = el('ol', {});
       for (const s of p.sentences || []) sentences.append(el('li', {}, (s.role === 'selected' ? '● ' : '') + (s.text || ''), s.id ? el('span', { class: 'meta' }, '  [' + s.id + ']') : '',
         s.photo || s.caption ? el('div', { class: 'meta' }, '사진: ' + (s.photo || '없음') + (s.caption ? ' · 설명: ' + s.caption : '')) : ''));
-      const st = { printed: '출력됨', paused: '출력 꺼짐 (기록만 저장)', failed: '출력 실패' }[p.printStatus] || (p.printStatus || '—');
+      const st = { printed: '출력됨', paused: '출력 꺼짐 (기록만 저장)', failed: '출력 실패', 'webusb-pending': '출력 결과 없음 (WebUSB)' }[p.printStatus] || (p.printStatus || '—');
       const authors = (p.authors && p.authors.length ? p.authors.join(', ') : '') || p.attributionText || '—';
       ul.append(el('li', {},
         png ? printImage(png) : el('div', {}, '이미지 없음'),

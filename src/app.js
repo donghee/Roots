@@ -453,12 +453,12 @@
       setStatus('출력 이미지를 만드는 중…');
       await loadNodeFonts(4000); if (document.fonts && document.fonts.ready) await document.fonts.ready;
       const mctx = document.createElement('canvas').getContext('2d');
-      const render = (widthPx) => {
+      const renderCanvas = (widthPx) => {
         const layout = PrintRender.layoutPlaceSheet(bundles.map((b, i) => ({ text: b.text, caption: b.caption, image: images[i] && { width: images[i].naturalWidth, height: images[i].naturalHeight } })),
           { print: CFG.PRINT, widthPx, fontFamily: NODE_FONT_FAMILY, attributionFontFamily: CFG.FONT_FAMILY, footerFontFamily: CFG.FONT_FAMILY, measure: (t, f) => { mctx.font = f; return mctx.measureText(t).width; } });
-        const canvas = PrintRender.renderToCanvas(document.createElement('canvas'), layout, null, images);
-        return new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'));
+        return PrintRender.renderToCanvas(document.createElement('canvas'), layout, null, images);
       };
+      const render = (widthPx) => { const canvas = renderCanvas(widthPx); return new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png')); };
       const blob = await render(CFG.ARCHIVE_IMAGE_WIDTH_PX), rasterW = CFG.PRINTER_IMAGE_WIDTH_PX;
       const printBlob = rasterW && rasterW !== CFG.ARCHIVE_IMAGE_WIDTH_PX ? await render(rasterW) : null;
       const record = { version: 1, kind: 'place-find', runId: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(36).slice(2)), createdAt: new Date().toISOString(), title: CFG.SITE_TITLE, seedId: comp.seedId, seedName: comp.seedName, selectedId: id,
@@ -468,6 +468,11 @@
       const r = await Print.savePrintArchive({ fetchImpl: (u, o) => fetch(u, o), pngBase64: await blobToBase64(blob), metadata: record, print: true, printPngBase64: printBlob ? await blobToBase64(printBlob) : undefined });
       if (!r.ok) { setStatus(/busy|printed just now|in progress/.test(r.error || '') ? '다른 출력이 진행 중입니다. 잠시 후 다시 눌러 주세요.' : '출력하지 못했습니다. 다시 눌러 주세요.'); return; }
       if (r.print && r.print.status === 'failed') { setStatus('프린터 출력에 실패했습니다. 프린터를 확인하고 다시 눌러 주세요.'); return; }
+      if (r.print && r.print.status === 'webusb') {   // 서버가 --printer webusb: 브라우저가 MIP-001 에 직접 출력한다
+        const W = CFG.WEBUSB_PRINT, pr = await WebUsb.printCanvas(renderCanvas(W.WIDTH_PX), { model: W.MODEL, dither: W.DITHER });
+        WebUsb.reportResult(r.json, pr);
+        if (!pr.ok) { console.warn('[webusb]', pr.code, pr.error); setStatus('프린터 출력에 실패했습니다. 프린터를 확인하고 다시 눌러 주세요.'); return; }
+      }
       setStatus('');   // 성공 / 출력 꺼짐 / 기록 저장 안내는 표시하지 않는다 (오류만 안내)
       placeCooldown = true; syncFindBtn(); setTimeout(() => { placeCooldown = false; syncFindBtn(); }, CFG.PLACE.COOLDOWN_MS);
       if (selDlg.open) selDlg.close();   // 출력 (또는 출력 꺼짐 상태의 기록 저장)이 끝나면 문장 팝업을 자동으로 닫는다. 실패하면 닫지 않는다 (재시도 가능)
@@ -476,6 +481,8 @@
     } finally { placeBusy = false; syncFindBtn(); }
   }
   findBtn.onclick = findPlace;
+  const WebUsb = window.PlantTreeWebUsbPrint;
+  if (WebUsb) WebUsb.probe(CFG.WEBUSB_PRINT.MODEL);   // 시작 시 WebUSB 프린터 확인 (콘솔에만 남긴다)
   selDlg.addEventListener('close', resetPlaceUI);
   // ── 출력 미리보기 popup (개발/검토용) ──
   //  · 미리보기를 열어도 아무것도 저장하지 않는다. [PNG + 기록 저장] 을 눌러야 exports/prints/ 에 PNG + JSON 이 한 쌍으로 저장된다.
@@ -549,7 +556,7 @@
       measure: (t, f) => { mctx.font = f; return mctx.measureText(t).width; }, image: imgEl && { width: imgEl.naturalWidth, height: imgEl.naturalHeight } });
     const canvas = PrintRender.renderToCanvas(document.createElement('canvas'), layout, imgEl);
     const blob = await new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'));
-    return { blob, layout };
+    return { blob, layout, canvas };
   }
   /** TREE 저장 성공 뒤에만 호출: archive(PNG+JSON) 저장 → 서버가 같은 PNG 를 프린터로 출력. 어느 단계가 실패해도 TREE / archive 는 그대로, 재시도하지 않는다. */
   async function archiveAndPrint(comp) {
@@ -561,6 +568,11 @@
         print: true, printPngBase64: printBlob ? await blobToBase64(printBlob) : undefined });
       if (!r.ok) throw new Error(r.error);
       if (r.print && r.print.status === 'failed') throw new Error('print failed: ' + r.print.error);
+      if (r.print && r.print.status === 'webusb') {   // 브라우저가 WebUSB 로 직접 출력
+        const W = CFG.WEBUSB_PRINT, pr = await WebUsb.printCanvas((await renderPrintPng(comp.printData, W.WIDTH_PX)).canvas, { model: W.MODEL, dither: W.DITHER });
+        WebUsb.reportResult(r.json, pr);
+        if (!pr.ok) throw new Error('webusb print failed: ' + pr.code + ' ' + pr.error);
+      }
     } catch (e) { console.warn('[print]', e && e.message ? e.message : e); notice.show(CFG.UI_TEXT.PRINT_FAILED); }   // 서버가 꺼져 있는 등 (disabled 는 조용히 넘어간다)
   }
   $('#pv-save').onclick = async () => {

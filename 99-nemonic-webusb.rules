@@ -1,0 +1,2 @@
+# nemonic MIP-001: detach kernel usblp driver so Chrome WebUSB can claim the interface
+ACTION=="bind", SUBSYSTEM=="usb", DRIVER=="usblp", ATTRS{idVendor}=="1c8a", ATTRS{idProduct}=="3a21", RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/usblp/unbind'"
