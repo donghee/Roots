@@ -167,6 +167,9 @@
       MODEL: 'MIP-001',   // 권한이 있는 USB 프린터 중 이 이름을 먼저 고른다
       WIDTH_PX: 576,      // MIP-001 인쇄 폭(px). 출력용 canvas 를 이 폭으로 따로 렌더링한다 (archive PNG 는 그대로)
       DITHER: true,       // 사진이 들어가므로 SDK dither 사용. 글자만 출력하면 false 가 더 선명하다
+      DOTS_PER_MM: 8,     // MIP-001 203dpi ≈ 8 dot/mm
+      MARGIN_TOP_MM: 5,   // WebUSB 출력에만 종이 위 / 아래에 흰 여백을 더한다 (archive PNG 는 그대로)
+      MARGIN_BOTTOM_MM: 5,
     }),
     // ── 씨앗 그림 / 공중 씨앗 (participant 화면). 값은 모두 시작점 — 화면을 보며 조정한다 ──
     FLOATING_SEED_ART: 'stone',        // 공중 씨앗 일러스트: 'stone' = assets/stone/stone1·2.svg / 'plant' = 기존 식물 씨앗 라인드로잉 (복원용)

@@ -38,14 +38,27 @@
     } catch (e) { console.warn('[webusb] probe failed', e); return null; }
   }
 
-  /** canvas 전체를 1장 출력한다 */
+  /** 위 / 아래에 흰 여백(px)을 붙인 새 canvas. 둘 다 0 이면 원본 그대로 */
+  function withMargins(canvas, top, bottom) {
+    top = Math.max(0, Math.round(top || 0)); bottom = Math.max(0, Math.round(bottom || 0));
+    if (!top && !bottom) return canvas;
+    const out = document.createElement('canvas');
+    out.width = canvas.width; out.height = canvas.height + top + bottom;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(canvas, 0, top);
+    return out;
+  }
+
+  /** canvas 전체를 1장 출력한다. o: { model, dither, marginTopPx, marginBottomPx } */
   async function printCanvas(canvas, o) {
     o = o || {};
     if (!available()) return { ok: false, code: 'UNAVAILABLE', error: 'WebUSB / nemonic SDK unavailable' };
     try {
       const printer = (cached && (await root.getPrinters({ transport: 'usb' })).find((p) => p.id === cached.id)) || (cached = await findPrinter(o.model || 'MIP-001', true));
       if (!printer) return { ok: false, code: 'DEVICE_NOT_FOUND', error: 'no permitted USB printer' };
-      const img = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      const page = withMargins(canvas, o.marginTopPx, o.marginBottomPx);
+      const img = page.getContext('2d').getImageData(0, 0, page.width, page.height);
       const r = await root.printImageData(img, { printer, dither: !!o.dither });
       return r && r.ok ? { ok: true, printer: printer.name } : { ok: false, code: 'PRINT_FAILED', error: JSON.stringify(r) };
     } catch (e) {

@@ -469,7 +469,7 @@
       if (!r.ok) { setStatus(/busy|printed just now|in progress/.test(r.error || '') ? '다른 출력이 진행 중입니다. 잠시 후 다시 눌러 주세요.' : '출력하지 못했습니다. 다시 눌러 주세요.'); return; }
       if (r.print && r.print.status === 'failed') { setStatus('프린터 출력에 실패했습니다. 프린터를 확인하고 다시 눌러 주세요.'); return; }
       if (r.print && r.print.status === 'webusb') {   // 서버가 --printer webusb: 브라우저가 MIP-001 에 직접 출력한다
-        const W = CFG.WEBUSB_PRINT, pr = await WebUsb.printCanvas(renderCanvas(W.WIDTH_PX), { model: W.MODEL, dither: W.DITHER });
+        const W = CFG.WEBUSB_PRINT, pr = await WebUsb.printCanvas(renderCanvas(W.WIDTH_PX), { model: W.MODEL, dither: W.DITHER, marginTopPx: W.MARGIN_TOP_MM * W.DOTS_PER_MM, marginBottomPx: W.MARGIN_BOTTOM_MM * W.DOTS_PER_MM });
         WebUsb.reportResult(r.json, pr);
         if (!pr.ok) { console.warn('[webusb]', pr.code, pr.error); setStatus('프린터 출력에 실패했습니다. 프린터를 확인하고 다시 눌러 주세요.'); return; }
       }
@@ -569,7 +569,7 @@
       if (!r.ok) throw new Error(r.error);
       if (r.print && r.print.status === 'failed') throw new Error('print failed: ' + r.print.error);
       if (r.print && r.print.status === 'webusb') {   // 브라우저가 WebUSB 로 직접 출력
-        const W = CFG.WEBUSB_PRINT, pr = await WebUsb.printCanvas((await renderPrintPng(comp.printData, W.WIDTH_PX)).canvas, { model: W.MODEL, dither: W.DITHER });
+        const W = CFG.WEBUSB_PRINT, pr = await WebUsb.printCanvas((await renderPrintPng(comp.printData, W.WIDTH_PX)).canvas, { model: W.MODEL, dither: W.DITHER, marginTopPx: W.MARGIN_TOP_MM * W.DOTS_PER_MM, marginBottomPx: W.MARGIN_BOTTOM_MM * W.DOTS_PER_MM });
         WebUsb.reportResult(r.json, pr);
         if (!pr.ok) throw new Error('webusb print failed: ' + pr.code + ' ' + pr.error);
       }
